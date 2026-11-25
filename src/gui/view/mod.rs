@@ -940,32 +940,6 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
                 label = rust_i18n::t!("duplicate_single_task").to_string();
             }
 
-            let shortcut = match *action {
-                TaskAction::CompleteAndShift => " (Shift+Space)",
-                TaskAction::ToggleDetails => " (L / Ctrl+Enter)",
-                TaskAction::ToggleTimer => " (s)",
-                TaskAction::StopTimer => " (S)",
-                TaskAction::AddSession => " (t)",
-                TaskAction::IncreasePriority => " (+)",
-                TaskAction::DecreasePriority => " (-)",
-                TaskAction::Focus => " (f)",
-                TaskAction::Edit => " (e)",
-                TaskAction::EditTree => " (Ctrl+E)",
-                TaskAction::Yank => " (y)",
-                TaskAction::CreateSubtask => " (C)",
-                TaskAction::DuplicateTree => " (Ctrl+D)",
-                TaskAction::CompleteTree => " (Shift+Space)",
-                TaskAction::Promote => " (<)",
-                TaskAction::Move => " (M)",
-                TaskAction::Cancel => " (x)",
-                TaskAction::Delete => " (Del)",
-                TaskAction::DeleteTree => " (Ctrl+Del)",
-                TaskAction::OpenCoordinates | TaskAction::OpenLocations => " (g)",
-                TaskAction::OpenUrl => " (o)",
-                _ => "",
-            };
-            label.push_str(shortcut);
-
             let (icon_element, is_danger): (Element<'_, Message>, bool) = match action {
                 TaskAction::ToggleDetails => {
                     let mut icon_row = row![].spacing(2).align_y(iced::Alignment::Center);
@@ -1036,6 +1010,32 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
                 // TUI-only; filtered out by is_action_available above
                 TaskAction::BrowseRelations => return None,
             };
+
+            let shortcut = match *action {
+                TaskAction::CompleteAndShift => " (Shift+Space)",
+                TaskAction::ToggleDetails => " (L / Ctrl+Enter)",
+                TaskAction::ToggleTimer => " (s)",
+                TaskAction::StopTimer => " (S)",
+                TaskAction::AddSession => " (t)",
+                TaskAction::IncreasePriority => " (+)",
+                TaskAction::DecreasePriority => " (-)",
+                TaskAction::Focus => " (f)",
+                TaskAction::Edit => " (e)",
+                TaskAction::EditTree => " (Ctrl+E)",
+                TaskAction::Yank => " (y)",
+                TaskAction::CreateSubtask => " (C)",
+                TaskAction::DuplicateTree => " (Ctrl+D)",
+                TaskAction::CompleteTree => " (Shift+Space)",
+                TaskAction::Promote => " (<)",
+                TaskAction::Move => " (M)",
+                TaskAction::Cancel => " (x)",
+                TaskAction::Delete => " (Del)",
+                TaskAction::DeleteTree => " (Ctrl+Del)",
+                TaskAction::OpenCoordinates | TaskAction::OpenLocations => " (g)",
+                TaskAction::OpenUrl => " (o)",
+                _ => "",
+            };
+            label.push_str(shortcut);
 
             let msg = crate::gui::view::context_menu_action_message(action, task, idx)?;
 
