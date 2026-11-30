@@ -277,3 +277,242 @@ async fn test_supported_components_absent_privilege_set_defaults_writable() {
         "an absent privilege set should default to writable"
     );
 }
+
+// --- Nextcloud-style 405 regression tests -------------------------------
+// Nextcloud deliberately answers 405 to DAV methods on its web root `/`
+// (lib/OC.php: "not allowed any more to prevent people mounting this root
+// directly"). libdav's find_current_user_principal falls back to querying
+// `/` when the configured base URL does not expose current-user-principal,
+// turning that 405 into a hard "offline mode" error. The client must instead
+// walk up from the configured base path (and finally try /.well-known/caldav)
+// without ever treating the root 405 as fatal.
+
+/// Multistatus body for a PROPFIND that does NOT contain the requested
+/// property (404 propstat, no href) — as a calendar collection answers a
+/// current-user-principal query.
+fn propfind_empty_body(href: &str) -> String {
+    format!(
+        r#"<d:multistatus xmlns:d="DAV:">
+            <d:response>
+                <d:href>{href}</d:href>
+                <d:propstat>
+                    <d:prop/>
+                    <d:status>HTTP/1.1 404 Not Found</d:status>
+                </d:propstat>
+            </d:response>
+        </d:multistatus>"#
+    )
+}
+
+/// Multistatus body carrying a current-user-principal href.
+fn propfind_principal_body(resource_href: &str, principal_href: &str) -> String {
+    format!(
+        r#"<d:multistatus xmlns:d="DAV:">
+            <d:response>
+                <d:href>{resource_href}</d:href>
+                <d:propstat>
+                    <d:prop>
+                        <d:current-user-principal>
+                            <d:href>{principal_href}</d:href>
+                        </d:current-user-principal>
+                    </d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+            </d:response>
+        </d:multistatus>"#
+    )
+}
+
+/// Multistatus body carrying a calendar-home-set href.
+fn propfind_home_set_body(resource_href: &str, home_set_href: &str) -> String {
+    format!(
+        r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+            <d:response>
+                <d:href>{resource_href}</d:href>
+                <d:propstat>
+                    <d:prop>
+                        <c:calendar-home-set>
+                            <d:href>{home_set_href}</d:href>
+                        </c:calendar-home-set>
+                    </d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+            </d:response>
+        </d:multistatus>"#
+    )
+}
+
+/// Multistatus body for a Depth:1 listing containing one writable VTODO
+/// calendar collection.
+fn propfind_calendar_list_body(home_set_href: &str, calendar_href: &str) -> String {
+    format!(
+        r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+            <d:response>
+                <d:href>{home_set_href}</d:href>
+                <d:propstat>
+                    <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+            </d:response>
+            <d:response>
+                <d:href>{calendar_href}</d:href>
+                <d:propstat>
+                    <d:prop>
+                        <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+                        <d:displayname>Personal</d:displayname>
+                        <c:supported-calendar-component-set>
+                            <c:comp name="VTODO"/>
+                            <c:comp name="VEVENT"/>
+                        </c:supported-calendar-component-set>
+                    </d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status>
+                </d:propstat>
+            </d:response>
+        </d:multistatus>"#
+    )
+}
+
+fn principal_query() -> mockito::Matcher {
+    mockito::Matcher::Regex("current-user-principal".to_string())
+}
+
+// Regression for https://git.disroot.org/trougnouf/cfait/issues/35
+// The user pasted a calendar-collection URL (…/remote.php/dav/calendars/u/personal/).
+// The base path has no current-user-principal, and the web root answers 405;
+// discovery must walk up to /remote.php/dav/ and still succeed.
+#[tokio::test]
+async fn test_get_calendars_walks_up_past_405_root() {
+    let mut server = Server::new_async().await;
+    let url = server.url();
+    let principal_path = "/remote.php/dav/principals/users/user/";
+    let home_set_path = "/remote.php/dav/calendars/user/";
+    let calendar_path = "/remote.php/dav/calendars/user/personal/";
+    let base_path = calendar_path; // configured URL is the collection itself
+
+    // Deeper ancestors answer 207 without the principal property.
+    for path in [
+        "/remote.php/dav/calendars/user/personal/",
+        "/remote.php/dav/calendars/user/",
+        "/remote.php/dav/calendars/",
+    ] {
+        server
+            .mock("PROPFIND", path)
+            .match_body(principal_query())
+            .with_status(207)
+            .with_body(propfind_empty_body(path))
+            .create_async()
+            .await;
+    }
+    // The DAV root exposes the principal.
+    server
+        .mock("PROPFIND", "/remote.php/dav/")
+        .match_body(principal_query())
+        .with_status(207)
+        .with_body(propfind_principal_body("/remote.php/dav/", principal_path))
+        .create_async()
+        .await;
+    // The web root must never be treated as a fatal error (Nextcloud: 405).
+    let root_405 = server
+        .mock("PROPFIND", "/")
+        .match_body(principal_query())
+        .with_status(405)
+        .expect(0)
+        .create_async()
+        .await;
+    // Home-set discovery on the principal.
+    server
+        .mock("PROPFIND", principal_path)
+        .match_body(mockito::Matcher::Regex("calendar-home-set".to_string()))
+        .with_status(207)
+        .with_body(propfind_home_set_body(principal_path, home_set_path))
+        .create_async()
+        .await;
+    // Depth:1 listing of the home set.
+    server
+        .mock("PROPFIND", home_set_path)
+        .match_body(mockito::Matcher::Regex("resourcetype".to_string()))
+        .with_status(207)
+        .with_body(propfind_calendar_list_body(home_set_path, calendar_path))
+        .create_async()
+        .await;
+
+    let ctx = Arc::new(TestContext::new());
+    let client = RustyClient::new(ctx, &format!("{url}{base_path}"), "u", "p", false, None)
+        .expect("Client creation failed");
+
+    let calendars = client
+        .get_calendars()
+        .await
+        .expect("discovery must succeed despite the 405 web root");
+
+    assert!(
+        calendars.iter().any(|c| c.href == calendar_path),
+        "expected the personal calendar in {:?}",
+        calendars.iter().map(|c| &c.href).collect::<Vec<_>>()
+    );
+    root_405.assert();
+}
+
+// Same issue, but the configured URL is the bare server root: the only
+// discovery avenue left is the RFC 6764 well-known URI, whose redirect
+// (e.g. Nextcloud's 301 to /remote.php/dav/) must be followed.
+#[tokio::test]
+async fn test_get_calendars_well_known_fallback_after_405() {
+    let mut server = Server::new_async().await;
+    let url = server.url();
+    let principal_path = "/remote.php/dav/principals/users/user/";
+    let home_set_path = "/remote.php/dav/calendars/user/";
+    let calendar_path = "/remote.php/dav/calendars/user/personal/";
+
+    // Web root rejects DAV methods, as Nextcloud does.
+    server
+        .mock("PROPFIND", "/")
+        .match_body(principal_query())
+        .with_status(405)
+        .create_async()
+        .await;
+    // /.well-known/caldav redirects to the DAV root (same origin).
+    server
+        .mock("PROPFIND", "/.well-known/caldav")
+        .match_body(principal_query())
+        .with_status(301)
+        .with_header("Location", &format!("{url}/remote.php/dav/"))
+        .create_async()
+        .await;
+    server
+        .mock("PROPFIND", "/remote.php/dav/")
+        .match_body(principal_query())
+        .with_status(207)
+        .with_body(propfind_principal_body("/remote.php/dav/", principal_path))
+        .create_async()
+        .await;
+    server
+        .mock("PROPFIND", principal_path)
+        .match_body(mockito::Matcher::Regex("calendar-home-set".to_string()))
+        .with_status(207)
+        .with_body(propfind_home_set_body(principal_path, home_set_path))
+        .create_async()
+        .await;
+    server
+        .mock("PROPFIND", home_set_path)
+        .match_body(mockito::Matcher::Regex("resourcetype".to_string()))
+        .with_status(207)
+        .with_body(propfind_calendar_list_body(home_set_path, calendar_path))
+        .create_async()
+        .await;
+
+    let ctx = Arc::new(TestContext::new());
+    let client =
+        RustyClient::new(ctx, &url, "u", "p", false, None).expect("Client creation failed");
+
+    let calendars = client
+        .get_calendars()
+        .await
+        .expect("discovery must succeed via the well-known redirect");
+
+    assert!(
+        calendars.iter().any(|c| c.href == calendar_path),
+        "expected the personal calendar in {:?}",
+        calendars.iter().map(|c| &c.href).collect::<Vec<_>>()
+    );
+}

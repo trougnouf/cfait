@@ -324,6 +324,94 @@ fn resolve_preferred_url(config: &Config, url: &str) -> String {
     resolve_preferred_url_with(config, url, probe_local_url)
 }
 
+/// Strip any userinfo (credentials) from a URL so it can be shown in
+/// messages and logs without leaking secrets.
+fn redact_url(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) => (authority, format!("/{path}")),
+        None => (rest, String::new()),
+    };
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://{host}{path}"),
+        None => url.to_string(),
+    }
+}
+
+/// Query `path` for the DAV `current-user-principal` property
+/// (PROPFIND, Depth 0). Returns the principal path on success.
+///
+/// "Not here" style answers (207 without the property, 403/404/405/501) are
+/// reported as `Ok(None)` so callers can try the next candidate path:
+/// servers like Nextcloud deliberately answer 405 to DAV methods on their
+/// web root. Transport-level failures are returned as errors.
+async fn query_current_user_principal(
+    client: &CalDavClient<HttpsClient>,
+    path: &str,
+) -> anyhow::Result<Option<String>> {
+    let result = client
+        .request(libdav::dav::FindPropertyHrefs::new(
+            path,
+            &names::CURRENT_USER_PRINCIPAL,
+        ))
+        .await;
+    match result {
+        Ok(response) => Ok(response
+            .hrefs
+            .into_iter()
+            .next()
+            .map(|uri| uri.path().to_string())),
+        Err(WebDavError::BadStatusCode(status))
+            if matches!(status.as_u16(), 403 | 404 | 405 | 501) =>
+        {
+            log::debug!("PROPFIND current-user-principal on {path} answered {status}");
+            Ok(None)
+        }
+        Err(e) => Err(anyhow::anyhow!(e)),
+    }
+}
+
+/// Locate the current-user-principal without ever failing on the web root.
+///
+/// libdav's `find_current_user_principal` queries the base URL and then the
+/// server root `/`; servers such as Nextcloud deliberately answer 405 to
+/// DAV methods on `/` (to prevent mounting the web UI root), which libdav
+/// reports as a hard error. Instead, walk up from the configured base path
+/// through its ancestors and finally try `/.well-known/caldav` (RFC 6764;
+/// the redirect layer follows e.g. Nextcloud's 301 to `/remote.php/dav/`).
+/// Returns the principal path, or `None` when no candidate exposes one.
+async fn find_current_user_principal(
+    client: &CalDavClient<HttpsClient>,
+) -> anyhow::Result<Option<String>> {
+    let base_path = client.base_url().path().to_string();
+    let mut candidates: Vec<String> = Vec::new();
+    let mut p = base_path.trim_end_matches('/').to_string();
+    loop {
+        candidates.push(if p.is_empty() {
+            "/".to_string()
+        } else {
+            format!("{p}/")
+        });
+        if p.is_empty() {
+            break;
+        }
+        match p.rfind('/') {
+            Some(0) | None => p.clear(),
+            Some(i) => p.truncate(i),
+        }
+    }
+    candidates.push("/.well-known/caldav".to_string());
+
+    for path in &candidates {
+        if let Some(principal) = query_current_user_principal(client, path).await? {
+            return Ok(Some(principal));
+        }
+    }
+    Ok(None)
+}
+
 // -----------------------------
 // High-level RustyClient - network construction and high-level APIs.
 // Lower-level sync steps are implemented in src/client/sync.rs (impl RustyClient there).
@@ -622,10 +710,8 @@ impl RustyClient {
                 return Ok(base_path);
             }
             // Fallback to principal/home-set discovery
-            if let Ok(Some(principal)) = client.find_current_user_principal().await
-                && let Ok(response) = client
-                    .request(FindCalendarHomeSet::new(principal.path()))
-                    .await
+            if let Ok(Some(principal)) = find_current_user_principal(client).await
+                && let Ok(response) = client.request(FindCalendarHomeSet::new(&principal)).await
                 && let Some(home_url) = response.home_sets.first()
                 && let Ok(cals_resp) = client.request(FindCalendars::new(home_url.path())).await
                 && let Some(first) = cals_resp.calendars.first()
@@ -684,6 +770,16 @@ impl RustyClient {
             }
             Err(e) => {
                 let error_msg = e.to_string();
+                let base_url = client
+                    .client
+                    .as_ref()
+                    .map(|c| c.base_url().to_string())
+                    .unwrap_or_else(|| config.url.clone());
+                log::warn!(
+                    "calendar discovery against {} failed: {}",
+                    redact_url(&base_url),
+                    error_msg
+                );
                 let mut specific_warning = None;
                 if error_msg.contains("InvalidCertificate") {
                     return Err(anyhow::anyhow!(
@@ -699,6 +795,18 @@ impl RustyClient {
                     specific_warning = Some(rust_i18n::t!("error_auth_failed").to_string());
                 } else if error_msg.contains("NotFound") || error_msg.contains("404") {
                     specific_warning = Some(rust_i18n::t!("error_404_not_found").to_string());
+                } else if error_msg.contains("Method Not Allowed")
+                    || error_msg.contains("405")
+                    || error_msg.contains("Not Implemented")
+                    || error_msg.contains("501")
+                {
+                    // The server answered, but rejected the WebDAV method —
+                    // typically because the URL does not point at the DAV
+                    // endpoint (Nextcloud's web root answers 405 to PROPFIND).
+                    specific_warning = Some(
+                        rust_i18n::t!("error_405_method_not_allowed", url = redact_url(&base_url))
+                            .to_string(),
+                    );
                 } else if error_msg.contains("Timeout") || error_msg.contains("timed out") {
                     specific_warning = Some(rust_i18n::t!("error_timeout").to_string());
                 }
@@ -771,16 +879,13 @@ impl RustyClient {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Offline"))?;
 
-        let principal_res = client.find_current_user_principal().await?;
-        let Some(principal) = principal_res else {
+        let Some(principal) = find_current_user_principal(client).await? else {
             return Err(anyhow::anyhow!(
                 rust_i18n::t!("error_no_principal").to_string()
             ));
         };
 
-        let home_set_resp = client
-            .request(FindCalendarHomeSet::new(principal.path()))
-            .await?;
+        let home_set_resp = client.request(FindCalendarHomeSet::new(&principal)).await?;
 
         let home_url = home_set_resp
             .home_sets
@@ -2033,10 +2138,11 @@ impl RustyClient {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Offline"))?;
 
-        let principal_res = client.find_current_user_principal().await?;
-        let principal = principal_res.ok_or_else(|| anyhow::anyhow!("No principal found"))?;
+        let principal = find_current_user_principal(client)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No principal found"))?;
         let home_set_resp = client
-            .request(libdav::caldav::FindCalendarHomeSet::new(principal.path()))
+            .request(libdav::caldav::FindCalendarHomeSet::new(&principal))
             .await?;
         let home_url = home_set_resp
             .home_sets

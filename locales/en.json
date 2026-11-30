@@ -283,6 +283,7 @@
     "eg": "e.g.",
     "eg_log_time_placeholder": "e.g. 30m, yesterday 2h, 14:00-15:30",
     "error_404_not_found": "The CalDAV resource or user principal was not found (404). Check the URL — if you use Nextcloud, it should end with /remote.php/dav.",
+    "error_405_method_not_allowed": "The server at %{url} rejected the WebDAV request (405 Method Not Allowed). The URL probably does not point at the DAV endpoint — if you use Nextcloud, it must end with /remote.php/dav (e.g. https://cloud.example.com/remote.php/dav).",
     "error_adding_alias": "Error adding alias: %{error}",
     "error_auth_failed": "Authentication failed. Check username and password.",
     "error_cannot_be_child_of_self": "Cannot be child of self!",
