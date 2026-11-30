@@ -67,6 +67,7 @@ fun TaskDetailScreen(
     api: CfaitMobile,
     uid: String,
     calendars: List<MobileCalendar>,
+    aliases: Map<String, List<String>>,
     onBack: () -> Unit,
     onSave: (String, String) -> Unit,
     onApply: (String, String) -> Unit,
@@ -94,6 +95,7 @@ fun TaskDetailScreen(
     var pendingGeoInput by remember { mutableStateOf<String?>(null) }
     var pendingGeoDesc by remember { mutableStateOf<String?>(null) }
     var pendingGeoKeepOpen by remember { mutableStateOf(false) }
+    var showLocationReminderSheet by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -280,6 +282,24 @@ fun TaskDetailScreen(
         )
     }
 
+    if (showLocationReminderSheet) {
+        LocationReminderSheet(
+            api = api,
+            aliases = aliases,
+            onDismiss = { showLocationReminderSheet = false },
+            onAdd = { token ->
+                val current = smartInput.text.toString()
+                val sep = if (current.isEmpty() || current.endsWith(' ')) "" else " "
+                val newText = current + sep + token + " "
+                smartInput.edit {
+                    replace(0, length, newText)
+                    selection = TextRange(newText.length)
+                }
+                showLocationReminderSheet = false
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -302,6 +322,13 @@ fun TaskDetailScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Location reminders only make sense where the smart
+                        // syntax input is shown (not on date-based journal pages).
+                        if (!(task!!.isJournal && task!!.summary.matches(journalDatePattern))) {
+                            IconButton(onClick = { showLocationReminderSheet = true }) {
+                                NfIcon(NfIcons.BELL, 20.sp)
+                            }
+                        }
                         if (task!!.geo != null) {
                             IconButton(onClick = { uriHandler.openUri("geo:${task!!.geo}") }) {
                                 NfIcon(NfIcons.MAP_LOCATION_DOT, 20.sp)
@@ -1057,4 +1084,153 @@ fun DynamicTaskName(api: CfaitMobile, defaultName: String, uid: String) {
         parseInlineMarkdown(displayName, Color.Unspecified, false)
     }
     Text(annotatedText, fontSize = 14.sp)
+}
+
+/// Quotes a value the same way the parser's `quote_value` does, so place names
+/// with spaces or special characters survive tokenization.
+private fun quoteValue(s: String): String =
+    if (s.contains(' ') || s.contains('"') || s.contains('\\') || s.contains('#') || s.isEmpty()) {
+        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    } else {
+        s
+    }
+
+private val locationReminderRadii = listOf("100m", "300m", "500m", "1000m")
+
+/// Bottom sheet that builds a `rem:@@place[:leave][:Nm]` token from a picked
+/// place, trigger event and radius, without requiring the user to know the
+/// syntax. Places come from the location aliases (plus any alias `geo:` values);
+/// the token is inserted into the smart input by the caller.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocationReminderSheet(
+    api: CfaitMobile,
+    aliases: Map<String, List<String>>,
+    onDismiss: () -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    val coords = remember { api.getLocationCoords() }
+    val places = remember(aliases, coords) {
+        aliases.keys.mapNotNull { k ->
+            when {
+                k.startsWith("@@") -> k.removePrefix("@@")
+                k.lowercase().startsWith("loc:") -> k.substring(4)
+                else -> null
+            }
+        }.plus(coords.keys).map { it.trim('"') }.filter { it.isNotEmpty() }.distinct().sorted()
+    }
+
+    var selectedPlace by remember { mutableStateOf<String?>(null) }
+    var customName by remember { mutableStateOf("") }
+    var onLeave by remember { mutableStateOf(false) }
+    var radius by remember { mutableStateOf<String?>(null) }
+
+    val place = customName.trim().ifEmpty { selectedPlace.orEmpty() }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                stringResource(R.string.location_reminder_picker_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Text(stringResource(R.string.location_reminder_place), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(4.dp))
+            if (places.isEmpty()) {
+                Text(
+                    stringResource(R.string.location_reminder_no_places),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.Gray
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+                    items(places) { p ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPlace = p }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            RadioButton(selected = selectedPlace == p, onClick = { selectedPlace = p })
+                            Spacer(Modifier.width(8.dp))
+                            Text("@@$p", modifier = Modifier.weight(1f))
+                            Text(
+                                stringResource(
+                                    if (coords.containsKey(p)) R.string.location_reminder_has_coords
+                                    else R.string.location_reminder_no_coords
+                                ),
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        }
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = customName,
+                onValueChange = { customName = it },
+                label = { Text(stringResource(R.string.location_reminder_custom_place_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Text(stringResource(R.string.location_reminder_when), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = !onLeave, onClick = { onLeave = false })
+                    Text(stringResource(R.string.location_reminder_on_arrive))
+                }
+                Spacer(Modifier.width(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = onLeave, onClick = { onLeave = true })
+                    Text(stringResource(R.string.location_reminder_on_leave))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            Text(stringResource(R.string.location_reminder_radius), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FilterChip(
+                    selected = radius == null,
+                    onClick = { radius = null },
+                    label = { Text(stringResource(R.string.location_reminder_radius_default)) }
+                )
+                locationReminderRadii.forEach { r ->
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(
+                        selected = radius == r,
+                        onClick = { radius = r },
+                        label = { Text(r) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+
+            Button(
+                enabled = place.isNotEmpty(),
+                onClick = {
+                    val token = buildString {
+                        append("rem:@@")
+                        append(quoteValue(place))
+                        if (onLeave) append(":leave")
+                        radius?.let { append(":$it") }
+                    }
+                    onAdd(token)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.location_reminder_add))
+            }
+        }
+    }
 }

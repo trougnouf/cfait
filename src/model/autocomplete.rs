@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use crate::model::CalendarListEntry;
 use crate::model::matcher::{contains_ignore_case, starts_with_ignore_case};
-use crate::model::parser::{LEXICON, PrefixToken, quote_value, split_input_respecting_quotes};
+use crate::model::parser::{
+    LEXICON, PrefixToken, parse_meters, quote_value, split_colon_respecting_quotes,
+    split_input_respecting_quotes, strip_quotes,
+};
 use crate::store::TaskStore;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -213,17 +216,22 @@ fn suggest_impl(
         };
         let query_lower = query.to_lowercase();
         let mut loc_counts: HashMap<String, usize> = HashMap::new();
+        // All known location names (lowercased), used to recognize a complete
+        // `rem:@@a|b` place list even though it matches no prefix query.
+        let mut known_locs: HashSet<String> = HashSet::new();
 
         for k in aliases.keys() {
-            if let Some(clean) = k.strip_prefix("@@")
-                && starts_with_ignore_case(clean, &query_lower)
-            {
-                loc_counts.insert(clean.to_string(), 0);
+            if let Some(clean) = k.strip_prefix("@@") {
+                known_locs.insert(clean.to_lowercase());
+                if starts_with_ignore_case(clean, &query_lower) {
+                    loc_counts.insert(clean.to_string(), 0);
+                }
             }
         }
         for map in store.calendars.values() {
             for t in map.values() {
                 for l in &t.locations {
+                    known_locs.insert(l.to_lowercase());
                     if starts_with_ignore_case(l, &query_lower) {
                         *loc_counts.entry(l.clone()).or_insert(0) += 1;
                     }
@@ -243,6 +251,21 @@ fn suggest_impl(
                 description: String::new(),
             })
             .collect();
+
+        // Location reminders (`rem:@@place...`): once the place part is a known
+        // location (or a `:` modifier is being typed), offer `:leave` and the
+        // `:Nm` radius modifiers as well.
+        if let Some((rem_prefix, prefix_len)) = &rem_loc_prefix
+            && let Some(combined) = location_reminder_modifier_suggestions(
+                &word,
+                rem_prefix,
+                *prefix_len,
+                &known_locs,
+                &suggestions,
+            )
+        {
+            return Some((start..end, combined));
+        }
 
         if !suggestions.is_empty() {
             return Some((start..end, suggestions));
@@ -548,4 +571,137 @@ fn suggest_impl(
     }
 
     None
+}
+
+/// First localized spelling of the `leave` keyword (e.g. "quitter" in French),
+/// falling back to the English default.
+fn localized_leave_word() -> String {
+    let t = rust_i18n::t!("parser_leave");
+    let first = t.split(',').next().unwrap_or("leave").trim();
+    if first.is_empty() {
+        "leave".to_string()
+    } else {
+        first.to_string()
+    }
+}
+
+const RADIUS_PRESETS: [&str; 4] = ["100m", "300m", "500m", "1000m"];
+
+/// Modifier suggestions for a location-reminder word (`rem:@@place...`, with
+/// `rem_prefix` = "rem:@@" and `prefix_len` its byte length in `word`).
+///
+/// When the place part is a known location and no `:` modifier follows yet,
+/// returns `:leave`/`:Nm` variants followed by any longer location matches
+/// (the exact match itself is a no-op and is dropped). When a modifier is
+/// being typed after `:`, completes it. Returns None when there is nothing
+/// useful to add, leaving the plain location suggestions in place.
+fn location_reminder_modifier_suggestions(
+    word: &str,
+    rem_prefix: &str,
+    prefix_len: usize,
+    known_locs: &HashSet<String>,
+    loc_suggestions: &[Suggestion],
+) -> Option<Vec<Suggestion>> {
+    let q = &word[prefix_len..];
+    let segments = split_colon_respecting_quotes(q);
+    let loc_part = segments.first()?.trim();
+    if loc_part.is_empty() {
+        return None;
+    }
+    let pieces: Vec<&str> = loc_part
+        .split('|')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if pieces.is_empty() {
+        return None;
+    }
+    let leave_word = localized_leave_word();
+    let leave_lower = leave_word.to_lowercase();
+
+    let mut mods: Vec<Suggestion> = Vec::new();
+    if segments.len() == 1 {
+        // No modifier yet: only offer modifiers once the whole place list is known.
+        let all_known = pieces
+            .iter()
+            .all(|p| known_locs.contains(&strip_quotes(p).to_lowercase()));
+        if !all_known {
+            return None;
+        }
+        let base = format!(
+            "{}{}",
+            rem_prefix,
+            pieces
+                .iter()
+                .map(|p| quote_value(&strip_quotes(p)))
+                .collect::<Vec<_>>()
+                .join("|")
+        );
+        mods.push(Suggestion {
+            replacement: format!("{}:{}", base, leave_word),
+            display: format!("{}:{}", base, leave_word),
+            description: "fire on leaving the place".to_string(),
+        });
+        for r in RADIUS_PRESETS {
+            mods.push(Suggestion {
+                replacement: format!("{}:{}", base, r),
+                display: format!("{}:{}", base, r),
+                description: format!("fire within {} of the place", r),
+            });
+        }
+        // Drop the no-op exact-match location suggestion, keep longer matches.
+        let mut rest: Vec<Suggestion> = loc_suggestions
+            .iter()
+            .filter(|s| s.replacement != base)
+            .cloned()
+            .collect();
+        mods.append(&mut rest);
+        return Some(mods);
+    }
+
+    // A `:` modifier is being typed: complete or append after it.
+    let last = segments.last().unwrap();
+    let last_lower = last.trim().to_lowercase();
+    let prev = &segments[1..segments.len() - 1];
+    let has_leave =
+        last_lower == leave_lower || prev.iter().any(|s| s.trim().to_lowercase() == leave_lower);
+    let has_radius = parse_meters(last).is_some() || prev.iter().any(|s| parse_meters(s).is_some());
+    let last_is_complete = last_lower == leave_lower || parse_meters(last).is_some();
+    // A complete trailing modifier is kept; a partial one is replaced.
+    let (head, sep) = if last_is_complete {
+        (word.to_string(), ":")
+    } else {
+        (word[..word.len() - last.len()].to_string(), "")
+    };
+    if !has_leave {
+        let matches = if last_is_complete {
+            true
+        } else {
+            last_lower.is_empty() || leave_lower.starts_with(&last_lower)
+        };
+        if matches {
+            mods.push(Suggestion {
+                replacement: format!("{}{}{}", head, sep, leave_word),
+                display: format!("{}{}{}", head, sep, leave_word),
+                description: "fire on leaving the place".to_string(),
+            });
+        }
+    }
+    if !has_radius {
+        for r in RADIUS_PRESETS {
+            let matches = if last_is_complete {
+                true
+            } else {
+                last_lower.is_empty() || (r.starts_with(&last_lower) && r != last_lower)
+            };
+            if matches {
+                mods.push(Suggestion {
+                    replacement: format!("{}{}{}", head, sep, r),
+                    display: format!("{}{}{}", head, sep, r),
+                    description: format!("fire within {} of the place", r),
+                });
+            }
+        }
+    }
+    if mods.is_empty() { None } else { Some(mods) }
 }

@@ -3146,7 +3146,7 @@ fn assign_start_due(
 
 /// Splits on `:` while ignoring colons inside double quotes (so quoted
 /// location names like `@@"a:b"` survive).
-fn split_colon_respecting_quotes(s: &str) -> Vec<String> {
+pub fn split_colon_respecting_quotes(s: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
     let mut in_quote = false;
@@ -3178,7 +3178,7 @@ fn split_colon_respecting_quotes(s: &str) -> Vec<String> {
 }
 
 /// Parses a bare meter count with an optional `m` suffix (`500`, `500m`).
-fn parse_meters(s: &str) -> Option<u32> {
+pub fn parse_meters(s: &str) -> Option<u32> {
     let t = s.trim().trim_end_matches(['m', 'M']).trim_end();
     if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
         return None;
