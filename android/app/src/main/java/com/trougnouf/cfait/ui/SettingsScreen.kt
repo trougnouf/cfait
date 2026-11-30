@@ -7,7 +7,6 @@
 
 package com.trougnouf.cfait.ui
 
-import android.Manifest
 import android.app.LocaleManager
 import android.content.Context
 import android.content.Intent
@@ -60,9 +59,6 @@ import com.trougnouf.cfait.core.MobileGoalType
 import com.trougnouf.cfait.core.MobileIntervalUnit
 import com.trougnouf.cfait.core.MobileGoal
 import com.trougnouf.cfait.core.MobileInterval
-import com.trougnouf.cfait.BuildConfig
-import com.trougnouf.cfait.util.GeofenceRegistrar
-import com.trougnouf.cfait.util.LocationReminderChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,14 +119,6 @@ fun SettingsScreen(
     val goalInputKeyState = remember { TextFieldState() }
     val goalInputTargetState = remember { TextFieldState() }
 
-    // Location reminders (rem:@@loc / rem:geo:lat,lon): global defaults.
-    // Per-location coordinates live in the aliases (geo: values), not here.
-    var locationRemindersEnabled by remember { mutableStateOf(true) }
-    val defaultRadiusState = remember { TextFieldState("300") }
-    var showLocationRationale by remember { mutableStateOf(false) }
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* permission state is re-read on the next render */ }
     var goalInputType by remember { mutableStateOf(MobileGoalType.COUNT) }
     val goalInputAmountState = remember { TextFieldState("1") }
     var goalInputUnit by remember { mutableStateOf(MobileIntervalUnit.WEEKS) }
@@ -260,8 +248,6 @@ fun SettingsScreen(
         deleteEventsOnCompletion = cfg.deleteEventsOnCompletion
         aliases = cfg.tagAliases
         goals = cfg.goals
-        locationRemindersEnabled = cfg.locationRemindersEnabled
-        defaultRadiusState.setTextAndPlaceCursorAtEnd(cfg.defaultLocationRadiusM.toString())
         sortCollectionsBySize = cfg.sortCollectionsBySize
         firstDayOfWeek = cfg.firstDayOfWeek
 
@@ -302,46 +288,6 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) { reload() }
 
-    // In-app rationale shown before the system background-location prompt
-    // (required by Google Play's permissions declaration).
-    if (showLocationRationale) {
-        AlertDialog(
-            onDismissRequest = { showLocationRationale = false },
-            title = { Text(stringResource(R.string.location_permission_rationale_title)) },
-            text = { Text(stringResource(R.string.location_permission_rationale)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLocationRationale = false
-                    val missing = mutableListOf<String>()
-                    if (!LocationReminderChecker.hasLocationPermission(context)) {
-                        missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
-                        missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        // Android 11+ requires background location to be
-                        // requested separately from foreground location.
-                        missing.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    }
-                    if (missing.isNotEmpty()) {
-                        locationPermissionLauncher.launch(missing.toTypedArray())
-                    } else {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
-                        }
-                        context.startActivity(intent)
-                    }
-                }) {
-                    Text(stringResource(R.string.continue_label))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLocationRationale = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
-
     // getConfig/saveConfig do disk IO, so keep them off the main thread:
     // checkboxes call this directly on every toggle.
     suspend fun saveToDisk() {
@@ -374,9 +320,6 @@ fun SettingsScreen(
                 autoRefreshInterval = aRefresh,
                 tagAliases = aliases,
                 goals = goals,
-                defaultLocationRadiusM = defaultRadiusState.text.toString().toUIntOrNull()
-                    ?: cfg.defaultLocationRadiusM,
-                locationRemindersEnabled = locationRemindersEnabled,
                 sortCollectionsBySize = sortCollectionsBySize,
                 firstDayOfWeek = firstDayOfWeek
             )
@@ -804,62 +747,6 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 48.dp, top = 4.dp, bottom = 8.dp)
                 )
 
-            }
-
-            // 4b. Locations (location reminders, rem:@@loc)
-            item {
-                HorizontalDivider(Modifier.padding(vertical = 16.dp))
-                Text(
-                    stringResource(R.string.locations),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = locationRemindersEnabled, onCheckedChange = {
-                        locationRemindersEnabled = it
-                        scope.launch { saveToDisk() }
-                    })
-                    Text(stringResource(R.string.location_reminders_label))
-                }
-                Text(
-                    stringResource(R.string.location_reminders_explain),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 48.dp, top = 4.dp, bottom = 8.dp)
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Text(
-                        stringResource(R.string.default_location_radius_label),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        state = defaultRadiusState,
-                        modifier = Modifier.width(100.dp),
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                    )
-                }
-                // Play builds ship without ACCESS_BACKGROUND_LOCATION: no grant button.
-                if (!BuildConfig.PLAY_STORE_BUILD && locationRemindersEnabled && !LocationReminderChecker.hasBackgroundLocationPermission(context)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Button(onClick = { showLocationRationale = true }) {
-                            Text(stringResource(R.string.grant_background_location))
-                        }
-                    }
-                    Text(
-                        stringResource(R.string.background_location_explain),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-                    )
-                }
-                Text(
-                    stringResource(R.string.location_coords_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 48.dp, top = 4.dp, bottom = 8.dp)
-                )
             }
 
             // 5. Background Sync

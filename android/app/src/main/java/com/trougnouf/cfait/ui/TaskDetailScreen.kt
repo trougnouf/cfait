@@ -5,7 +5,11 @@ package com.trougnouf.cfait.ui
 
 import androidx.activity.compose.BackHandler
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,12 +47,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextRange
 import androidx.core.content.ContextCompat
+import com.trougnouf.cfait.BuildConfig
 import com.trougnouf.cfait.R
 import com.trougnouf.cfait.core.AppIntent
 import com.trougnouf.cfait.core.CfaitMobile
 import com.trougnouf.cfait.core.MobileCalendar
 import com.trougnouf.cfait.core.MobileTask
 import com.trougnouf.cfait.core.MobileRelatedTask
+import com.trougnouf.cfait.util.GeofenceRegistrar
+import com.trougnouf.cfait.util.LocationReminderChecker
 import com.trougnouf.cfait.util.showToast
 import java.time.Instant
 import java.time.ZoneId
@@ -96,6 +103,7 @@ fun TaskDetailScreen(
     var pendingGeoDesc by remember { mutableStateOf<String?>(null) }
     var pendingGeoKeepOpen by remember { mutableStateOf(false) }
     var showLocationReminderSheet by remember { mutableStateOf(false) }
+    var showReminderPermissionRationale by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -128,6 +136,17 @@ fun TaskDetailScreen(
             } else {
                 if (keepOpen) onApply(input, desc) else onSave(input, desc)
             }
+        }
+    }
+
+    // Shown when a location reminder is added from the picker but location
+    // access is missing; on grant, geofences are registered right away.
+    val reminderPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        scope.launch {
+            GeofenceRegistrar.register(context, api)
+            LocationReminderChecker.check(context, api)
         }
     }
 
@@ -296,7 +315,57 @@ fun TaskDetailScreen(
                     selection = TextRange(newText.length)
                 }
                 showLocationReminderSheet = false
+                // A location reminder can only fire with location access:
+                // ask now (Play builds only ask for foreground location).
+                if (!LocationReminderChecker.hasLocationPermission(context) ||
+                    (!BuildConfig.PLAY_STORE_BUILD && !LocationReminderChecker.hasBackgroundLocationPermission(context))
+                ) {
+                    showReminderPermissionRationale = true
+                }
             },
+        )
+    }
+
+    // In-app rationale shown before the system location prompt (required by
+    // Google Play's permissions declaration).
+    if (showReminderPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = { showReminderPermissionRationale = false },
+            title = {
+                Text(stringResource(if (BuildConfig.PLAY_STORE_BUILD) R.string.location_permission_rationale_play_title else R.string.location_permission_rationale_title))
+            },
+            text = {
+                Text(stringResource(if (BuildConfig.PLAY_STORE_BUILD) R.string.location_permission_rationale_play else R.string.location_permission_rationale))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showReminderPermissionRationale = false
+                    val missing = mutableListOf<String>()
+                    if (!LocationReminderChecker.hasLocationPermission(context)) {
+                        missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    } else if (!BuildConfig.PLAY_STORE_BUILD && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Android 11+ requires background location to be
+                        // requested separately from foreground location.
+                        missing.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                    if (missing.isNotEmpty()) {
+                        reminderPermissionLauncher.launch(missing.toTypedArray())
+                    } else {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", context.packageName, null)
+                        }
+                        context.startActivity(intent)
+                    }
+                }) {
+                    Text(stringResource(R.string.continue_label))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReminderPermissionRationale = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 

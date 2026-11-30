@@ -705,7 +705,8 @@
     "remote_label": "Remote",
     "locations": "Locations",
     "location_reminders_label": "Location reminders",
-    "location_reminders_explain": "Remind me when arriving at or leaving a place (rem:@@loc or rem:geo:lat,lon). A place's coordinates come from the geo: value of its location alias (see Tag aliases below). Checked in the background using your position; does nothing when no location reminders exist.",
+    "location_reminders_explain": "Remind me when arriving at or leaving a place (rem:@@loc or rem:geo:lat,lon). A place's coordinates come from the geo: value of its location alias (see Tag aliases in the main settings). Checked in the background using your position; does nothing when no location reminders exist.",
+    "location_reminders_play_explain": "Remind me when arriving at or leaving a place (rem:@@loc or rem:geo:lat,lon). A place's coordinates come from the geo: value of its location alias (see Tag aliases in the main settings). The Google Play version has no background location access, so reminders are only checked while the app is open; does nothing when no location reminders exist.",
     "location_reminder_picker_title": "Location reminder",
     "location_reminder_place": "Place",
     "location_reminder_custom_place_hint": "Or type a new place name",
@@ -722,6 +723,8 @@
     "grant_background_location": "Grant background location",
     "location_permission_rationale_title": "Background location needed",
     "location_permission_rationale": "Cfait needs background location access so that location reminders (rem:@@place) can fire while the app is closed. Your position is only used to detect when you arrive at or leave the places you save.",
+    "location_permission_rationale_play_title": "Location access needed",
+    "location_permission_rationale_play": "Cfait needs location access so that location reminders (rem:@@place) can fire while you use the app. Your position is only used to detect when you arrive at or leave the places you save.",
     "continue_label": "Continue",
     "background_location_explain": "Background location access lets location reminders fire while the app is closed. You can also change this in the system app settings.",
     "log_level_explain": "Control the verbosity of log output for both file and terminal. Higher levels produce more output.",
@@ -1142,7 +1145,7 @@
     "color_purple": "Purple",
     "color_green": "Green",
     "color_red": "Red",
-    "location_coords_hint": "Set a place's coordinates with a geo:lat,lon value in its alias (see Tag aliases below).",
+    "location_coords_hint": "Set a place's coordinates with a geo:lat,lon value in its alias (see Tag aliases in the main settings).",
     "alias_example": "Example: @@aldi:=#groceries:aldi,col:wl,geo:50.1953,4.5353,rem:@@aldi:500m",
-    "help_reminder_location_desc": "Location reminder: fire on arrival at a place (:leave = on leaving, :Nm = radius in meters). A place's coordinates come from the geo: value of its alias."
+    "help_reminder_location_desc": "Location reminder: fire on arrival at a place (:leave = on leaving, :Nm = radius in meters, @@a|b = any of several places). A place's coordinates come from the geo: value of its alias. Fires on Android only, at most once per 24h per reminder."
 }

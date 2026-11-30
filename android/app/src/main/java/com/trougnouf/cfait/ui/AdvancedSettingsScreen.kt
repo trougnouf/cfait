@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.trougnouf.cfait.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
+import com.trougnouf.cfait.BuildConfig
 import com.trougnouf.cfait.core.CfaitMobile
 import com.trougnouf.cfait.core.MobileFirstDayOfWeek
 import com.trougnouf.cfait.R
+import com.trougnouf.cfait.util.GeofenceRegistrar
+import com.trougnouf.cfait.util.LocationReminderChecker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,6 +96,22 @@ fun AdvancedSettingsScreen(
     var sessionsCountAsCompletions by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
 
+    // Location reminders (rem:@@loc / rem:geo:lat,lon): global defaults.
+    // Per-location coordinates live in the aliases (geo: values), not here.
+    var locationRemindersEnabled by remember { mutableStateOf(true) }
+    val defaultRadiusState = remember { TextFieldState("300") }
+    var showLocationRationale by remember { mutableStateOf(false) }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        // Permission granted: register geofences and evaluate right away
+        // (both no-op when permission is still missing).
+        scope.launch {
+            GeofenceRegistrar.register(context, api)
+            LocationReminderChecker.check(context, api)
+        }
+    }
+
     // getConfig/getCurrentDataDir do disk IO, so keep them off the main thread;
     // TextFieldState writes must happen on the main thread
     suspend fun reload() {
@@ -105,6 +127,7 @@ fun AdvancedSettingsScreen(
             var newDefaultPriority = ""
             var newStartGracePeriodDays = ""
             var newDefaultDurationGoalMins = ""
+            var newDefaultRadius = ""
             withContext(Dispatchers.IO) {
                 val cfg = api.getConfig()
                 newMaxDoneRoots = cfg.maxDoneRoots.toString()
@@ -144,6 +167,8 @@ fun AdvancedSettingsScreen(
                 showJournalTab = cfg.showJournalTab
                 newDefaultDurationGoalMins = cfg.defaultDurationGoalMins.toString()
                 sessionsCountAsCompletions = cfg.sessionsCountAsCompletions
+                locationRemindersEnabled = cfg.locationRemindersEnabled
+                newDefaultRadius = cfg.defaultLocationRadiusM.toString()
             }
             maxDoneRootsState.setTextAndPlaceCursorAtEnd(newMaxDoneRoots)
             maxDoneSubtasksState.setTextAndPlaceCursorAtEnd(newMaxDoneSubtasks)
@@ -156,12 +181,57 @@ fun AdvancedSettingsScreen(
             defaultPriorityState.setTextAndPlaceCursorAtEnd(newDefaultPriority)
             startGracePeriodDaysState.setTextAndPlaceCursorAtEnd(newStartGracePeriodDays)
             defaultDurationGoalMinsState.setTextAndPlaceCursorAtEnd(newDefaultDurationGoalMins)
+            defaultRadiusState.setTextAndPlaceCursorAtEnd(newDefaultRadius)
         } catch (e: Exception) {
             // Ignore on load
         }
     }
 
     LaunchedEffect(Unit) { reload() }
+
+    // In-app rationale shown before the system location prompt (required by
+    // Google Play's permissions declaration). Play builds only ask for
+    // foreground location, since they ship without ACCESS_BACKGROUND_LOCATION.
+    if (showLocationRationale) {
+        AlertDialog(
+            onDismissRequest = { showLocationRationale = false },
+            title = {
+                Text(stringResource(if (BuildConfig.PLAY_STORE_BUILD) R.string.location_permission_rationale_play_title else R.string.location_permission_rationale_title))
+            },
+            text = {
+                Text(stringResource(if (BuildConfig.PLAY_STORE_BUILD) R.string.location_permission_rationale_play else R.string.location_permission_rationale))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLocationRationale = false
+                    val missing = mutableListOf<String>()
+                    if (!LocationReminderChecker.hasLocationPermission(context)) {
+                        missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    } else if (!BuildConfig.PLAY_STORE_BUILD && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Android 11+ requires background location to be
+                        // requested separately from foreground location.
+                        missing.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                    if (missing.isNotEmpty()) {
+                        locationPermissionLauncher.launch(missing.toTypedArray())
+                    } else {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", context.packageName, null)
+                        }
+                        context.startActivity(intent)
+                    }
+                }) {
+                    Text(stringResource(R.string.continue_label))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLocationRationale = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
 
     // getConfig/saveConfig do disk IO, so keep them off the main thread
     suspend fun saveToDisk() {
@@ -177,6 +247,7 @@ fun AdvancedSettingsScreen(
             val defaultPriorityStr = defaultPriorityState.text.toString()
             val startGracePeriodDaysStr = startGracePeriodDaysState.text.toString()
             val defaultDurationGoalMinsStr = defaultDurationGoalMinsState.text.toString()
+            val defaultRadiusStr = defaultRadiusState.text.toString()
             withContext(Dispatchers.IO) {
                 val cfg = api.getConfig()
                 // Ensure at least one sidebar tab is visible
@@ -221,7 +292,9 @@ fun AdvancedSettingsScreen(
                     showGoalsTab = finalShowGoalsTab,
                     showJournalTab = finalShowJournalTab,
                     defaultDurationGoalMins = defaultDurationGoalMinsStr.toUIntOrNull() ?: 60u,
-                    sessionsCountAsCompletions = sessionsCountAsCompletions
+                    sessionsCountAsCompletions = sessionsCountAsCompletions,
+                    locationRemindersEnabled = locationRemindersEnabled,
+                    defaultLocationRadiusM = defaultRadiusStr.toUIntOrNull() ?: cfg.defaultLocationRadiusM
                 )
                 api.saveConfig(newCfg)
             }
@@ -728,6 +801,62 @@ fun AdvancedSettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.show_journal_tab))
             }
+
+            HorizontalDivider(Modifier.padding(vertical = 16.dp))
+
+            // Locations Section (location reminders, rem:@@loc)
+            Text(
+                stringResource(R.string.locations),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = locationRemindersEnabled, onCheckedChange = {
+                    locationRemindersEnabled = it
+                    scope.launch { saveToDisk() }
+                })
+                Text(stringResource(R.string.location_reminders_label))
+            }
+            Text(
+                stringResource(if (BuildConfig.PLAY_STORE_BUILD) R.string.location_reminders_play_explain else R.string.location_reminders_explain),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 48.dp, top = 4.dp, bottom = 8.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text(
+                    stringResource(R.string.default_location_radius_label),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    state = defaultRadiusState,
+                    modifier = Modifier.width(100.dp),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            }
+            // Play builds ship without ACCESS_BACKGROUND_LOCATION: no grant button.
+            if (!BuildConfig.PLAY_STORE_BUILD && locationRemindersEnabled && !LocationReminderChecker.hasBackgroundLocationPermission(context)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    Button(onClick = { showLocationRationale = true }) {
+                        Text(stringResource(R.string.grant_background_location))
+                    }
+                }
+                Text(
+                    stringResource(R.string.background_location_explain),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                )
+            }
+            Text(
+                stringResource(R.string.location_coords_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 48.dp, top = 4.dp, bottom = 8.dp)
+            )
 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
 
