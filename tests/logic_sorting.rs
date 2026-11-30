@@ -241,6 +241,7 @@ fn test_sort_standard_date_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let low_prio_soon = SortKey {
         rank: 4,
@@ -250,6 +251,7 @@ fn test_sort_standard_date_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     // date-first: soon (low_prio_soon) should sort BEFORE late (high_prio_late)
     assert_eq!(
@@ -278,6 +280,7 @@ fn test_sort_standard_priority_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let low_prio_soon = SortKey {
         rank: 4,
@@ -287,6 +290,7 @@ fn test_sort_standard_priority_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     // priority-first: high priority (prio=1) should sort BEFORE low priority (prio=9)
     assert_eq!(
@@ -317,6 +321,7 @@ fn test_sort_merged_rank4_rank5_priority_wins() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let rank4_low_prio = SortKey {
         rank: 4,
@@ -326,6 +331,7 @@ fn test_sort_merged_rank4_rank5_priority_wins() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     assert_eq!(
         compare_sortkeys(
@@ -358,6 +364,7 @@ fn test_sort_merged_same_priority_date_wins() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let rank5_no_date = SortKey {
         rank: 5,
@@ -367,6 +374,7 @@ fn test_sort_merged_same_priority_date_wins() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     // With flag=true: both map to effective_rank=4 (merged group), priority equal → date wins.
     assert_eq!(
@@ -408,6 +416,7 @@ fn test_sort_rank4_before_rank5_when_flag_off() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let rank4_low_prio = SortKey {
         rank: 4,
@@ -417,6 +426,7 @@ fn test_sort_rank4_before_rank5_when_flag_off() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     assert_eq!(
         compare_sortkeys(
@@ -444,6 +454,7 @@ fn test_sort_urgent_ranks_always_date_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     let low_prio_soon = SortKey {
         rank: 2,
@@ -453,6 +464,7 @@ fn test_sort_urgent_ranks_always_date_first() {
         is_overdue: false,
         is_paused: false,
         is_note: false,
+        is_archived: false,
     };
     // Rank 2 always date-first, even with the flag set to true
     assert_eq!(
@@ -466,5 +478,130 @@ fn test_sort_urgent_ranks_always_date_first() {
         ),
         std::cmp::Ordering::Less,
         "rank-2 must remain date-first even when sort_standard_by_priority is true"
+    );
+}
+
+#[test]
+fn test_note_like_never_sorts_above_actionable() {
+    // A pure journal entry (no actionable children) must never outrank an
+    // actionable task, no matter what dates or priority it carries.
+    // (Pinning is the explicit exception — see the test below.)
+    let opts = || CompareOptions {
+        cutoff: None,
+        urgent_days: 1,
+        urgent_prio: 1,
+        default_priority: 5,
+        start_grace_period_days: 1,
+        sort_standard_by_priority: false,
+        sort_preset: SortPreset::default(),
+        paused_sort_behavior: PausedSortBehavior::default(),
+        sort_tiebreak_recent: false,
+        default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+    };
+    let plain = task("Water the tomatoes");
+
+    for summary in [
+        "Journal entry is:journal",
+        "Journal entry is:journal due:today !1",
+        "Future journal is:journal start:2099-01-01",
+    ] {
+        let entry = task(summary);
+        assert!(entry.is_note_like(), "{summary} should parse as note-like");
+        assert_eq!(
+            entry.compare_with_cutoff(&plain, &opts()),
+            std::cmp::Ordering::Greater,
+            "{summary} must sort after a plain actionable task"
+        );
+        assert_eq!(
+            entry.calculate_base_rank(
+                None,
+                1,
+                1,
+                1,
+                false,
+                SortPreset::default(),
+                NaiveTime::from_hms_opt(8, 0, 0).unwrap()
+            ),
+            8,
+            "{summary} must rank 8 (with completed), below all actionable ranks"
+        );
+    }
+}
+
+#[test]
+fn test_pinned_note_like_keeps_rank0() {
+    // Pinning is an explicit user override: even a note-like item sorts at
+    // the very top, above actionable tasks.
+    let opts = || CompareOptions {
+        cutoff: None,
+        urgent_days: 1,
+        urgent_prio: 1,
+        default_priority: 5,
+        start_grace_period_days: 1,
+        sort_standard_by_priority: false,
+        sort_preset: SortPreset::default(),
+        paused_sort_behavior: PausedSortBehavior::default(),
+        sort_tiebreak_recent: false,
+        default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+    };
+    let plain = task("Water the tomatoes");
+    let pinned_note = task("Pinned note is:note is:pinned due:today !1");
+    assert!(pinned_note.is_note_like());
+    assert_eq!(
+        pinned_note.calculate_base_rank(
+            None,
+            1,
+            1,
+            1,
+            false,
+            SortPreset::default(),
+            NaiveTime::from_hms_opt(8, 0, 0).unwrap()
+        ),
+        0,
+        "pinned note-like item must keep rank 0"
+    );
+    assert_eq!(
+        pinned_note.compare_with_cutoff(&plain, &opts()),
+        std::cmp::Ordering::Less,
+        "pinned note-like item must sort above a plain actionable task"
+    );
+}
+
+#[test]
+fn test_rank8_notes_before_done_archived_notes_after() {
+    // Within the bottom rank: non-archived notes/journals stay above
+    // completed tasks; archived ones sink below them.
+    let mut journal = task("Woodworking frame 2026 is:journal");
+    journal.sort_rank = 8;
+    let mut archived_journal = task("Old ideas is:journal is:archived");
+    archived_journal.sort_rank = 8;
+    let mut done = task("Folding shelves");
+    done.status = TaskStatus::Completed;
+    done.sort_rank = 8;
+
+    let cmp = |a: &Task, b: &Task| {
+        a.compare_for_sort(
+            b,
+            5,
+            false,
+            SortPreset::default(),
+            PausedSortBehavior::default(),
+            false,
+        )
+    };
+    assert_eq!(
+        cmp(&journal, &done),
+        std::cmp::Ordering::Less,
+        "non-archived journal must sort before a done task"
+    );
+    assert_eq!(
+        cmp(&done, &archived_journal),
+        std::cmp::Ordering::Less,
+        "archived journal must sort after a done task"
+    );
+    assert_eq!(
+        cmp(&journal, &archived_journal),
+        std::cmp::Ordering::Less,
+        "non-archived journal must sort before an archived one"
     );
 }

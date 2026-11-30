@@ -203,12 +203,11 @@ Tasks sort deterministically by rank (0 to 9), then by Overdue -> Priority -> Du
 *   **Rank 5 (Deferred):** No due date, or `>` `sort_cutoff_days`.
 *   **Rank 6 (Blocked):** Has unresolved dependencies or parent is blocked.
 *   **Rank 7 (Future):** Start date is more than `start_grace_period_days` days away.
-*   **Rank 8 (Completed):** Done or Cancelled.
+*   **Rank 8 (Completed):** Done or Cancelled — plus all note-like items (see rule below). Within Rank 8 the order is: non-archived notes/journals, then completed tasks (completion date desc), then archived notes/journals.
 *   **Rank 9 (Trash):** In `local://trash`.
 
 *Rule:* If `sort_standard_by_priority` is enabled, Ranks 4 and 5 merge and sort by numeric Priority first, then Date.
-*Rule:* Notes (`is:note`) and Journals (`is:journal`) always sort below actionable tasks within the same rank, and automatically drop to Rank 8 if their dates are in the past.
-*Rule:* Note and journal sorting is symmetric — overdue notes are ranked as completed to drop them to the bottom of the list, mirroring the behavior for actionable tasks.
+*Rule:* Notes (`is:note`) and Journals (`is:journal`) are non-actionable and always get Rank 8 — they never sort above an actionable task, regardless of priority or dates. Within Rank 8 they stay above completed tasks unless `is:archived`. Exceptions: pinning (`is:pinned`) keeps Rank 0, and rank propagation still lifts a note-like parent to its best actionable child's rank, so a journal page that contains actionable tasks sorts with them.
 *Rule:* Manual sort (`sort:manual`, see 2.2): a task tagged `sort:manual` orders its direct children by explicit position instead of the standard ranks — each child carries a `sort_position` (base-62 fractional index, stored as `X-CFAIT-SORT-POSITION`), and children without a position sort after the positioned ones using the standard comparator. Dependency order still wins: a child with unresolved blockers is surfaced before its blockers regardless of position. Positions are set by moving a sibling — `Alt+Up`/`Alt+Down` in the TUI, or reordering lines in the tree editor (`Ctrl+E` / `cfait edit --tree`). In the TUI, the first move turns on `sort:manual` on the parent automatically; in the tree editor, reordering only takes effect once the parent's line carries the token. Removing the token clears the stored positions.
 
 ---

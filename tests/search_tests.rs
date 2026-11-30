@@ -254,3 +254,43 @@ fn test_collection_filter_shared_account_path() {
         ]
     );
 }
+
+#[test]
+fn test_pure_journal_entry_sorts_after_actionable_in_search() {
+    // A journal page without actionable content must never outrank an
+    // actionable task in search results, even when the task itself is
+    // deferred (future start -> rank 7) and the page would otherwise be
+    // rank 5.
+    let mut store = create_store();
+    let mut page = Task::new("Woodworking frame 2026 is:journal", &HashMap::new(), None);
+    page.calendar_href = "local://herbary".to_string();
+    let mut shelves = Task::new(
+        "Folding shelves and sliding screen for projector #woodworking start:2099-01-01",
+        &HashMap::new(),
+        None,
+    );
+    shelves.calendar_href = "local://herbary".to_string();
+    store.add_task(page);
+    store.add_task(shelves);
+
+    let calendars = vec![CalendarListEntry {
+        name: "Herbary".to_string(),
+        href: "local://herbary".to_string(),
+        color: None,
+        supports_vjournal: None,
+        supports_vevent: None,
+    }];
+    let results = run_filter(&store, &calendars, "woodworking");
+    let pos = |s: &str| {
+        results
+            .iter()
+            .position(
+                |item| matches!(item, cfait::store::TaskListItem::Task(t) if t.summary.contains(s)),
+            )
+            .unwrap()
+    };
+    assert!(
+        pos("Folding shelves") < pos("Woodworking frame"),
+        "actionable task must come before the pure journal entry, got {results:?}"
+    );
+}

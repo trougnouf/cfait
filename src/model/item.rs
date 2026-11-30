@@ -641,6 +641,18 @@ pub struct SortKey {
     pub is_overdue: bool,
     pub is_paused: bool,
     pub is_note: bool,
+    pub is_archived: bool,
+}
+
+/// Ordering class within the bottom rank (8): non-archived notes/journals
+/// stay above completed tasks; archived ones sink below them.
+/// 0 = non-archived note-like, 1 = completed task, 2 = archived note-like.
+pub fn bottom_rank_class(is_note: bool, is_archived: bool) -> u8 {
+    if is_note {
+        if is_archived { 2 } else { 0 }
+    } else {
+        1
+    }
 }
 
 /// Options to parameterize a comparison operation. Using a struct keeps the
@@ -781,6 +793,7 @@ impl Task {
             is_overdue: self.is_overdue,
             is_paused: self.transient_is_paused,
             is_note: self.is_note_like(),
+            is_archived: self.archived,
         }
     }
 
@@ -1159,22 +1172,20 @@ impl Task {
             return 8;
         }
 
-        if self.is_note_like() {
-            let now = chrono::Utc::now();
-            let is_over = if let Some(due) = &self.effective_due {
-                due.to_comparison_time() < now
-            } else if let Some(start) = &self.effective_dtstart {
-                start.to_comparison_time() < now
-            } else {
-                false
-            };
-            if is_over {
-                return 8;
-            }
-        }
-
+        // Pinning is an explicit user override: even a note-like item keeps
+        // rank 0 (the main-list filter shows pinned journals precisely so they
+        // can sit at the top).
         if self.pinned {
             return 0;
+        }
+
+        // Note-like items (notes, journal pages) are non-actionable: they must
+        // never sort above an actionable task, so they always rank with the
+        // completed items (8) — regardless of priority or dates. Rank
+        // propagation from an actionable child can still lift a note-like
+        // parent afterwards (see the propagation resolver in store).
+        if self.is_note_like() {
+            return 8;
         }
 
         let now = Utc::now();
@@ -1274,9 +1285,9 @@ impl Task {
         }
 
         if self.sort_rank == 8 && other.sort_rank == 8 {
-            return other
-                .completion_date()
-                .cmp(&self.completion_date())
+            return bottom_rank_class(self.is_note_like(), self.archived)
+                .cmp(&bottom_rank_class(other.is_note_like(), other.archived))
+                .then_with(|| other.completion_date().cmp(&self.completion_date()))
                 .then_with(|| self.summary.cmp(&other.summary));
         }
 
