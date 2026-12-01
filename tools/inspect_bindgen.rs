@@ -74,7 +74,7 @@ fn main() -> Result<()> {
 
     // Convert metadata groups into ComponentInterface objects the bindgen will use.
     let cis = loader
-        .load_cis(metadata)
+        .load_cis(lib_utf8, metadata)
         .with_context(|| "Failed to convert metadata into ComponentInterface instances")?;
     println!("Found {} ComponentInterface(s)", cis.len());
 
