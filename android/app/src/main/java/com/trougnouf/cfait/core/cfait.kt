@@ -123,7 +123,15 @@ internal open class ForeignBytes : Structure() {
         Structure.ByValue
 }
 
-// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+// Converter for `&[u8]` / `[ByRef] bytes` AND `&mut [u8]` / `[ByMutRef] bytes`
+// arguments.
+//
+// Both take the identical zero-copy path: a direct `ByteBuffer`'s native
+// address is handed to Rust as a borrow for the duration of the (synchronous)
+// call. For `&mut [u8]` arguments Rust may WRITE through this pointer, and the
+// writes land directly in the caller's `ByteBuffer` — there is no read-only
+// direct-buffer distinction at the JNA layer, so callers that pass a buffer
+// they expect to stay unmodified must not use a `&mut [u8]` function.
 //
 // Only `lower` is valid — zero-copy byte buffers only flow foreign -> Rust,
 // and only in argument position. `lift`, `read`, `write`, and
@@ -133,6 +141,7 @@ internal open class ForeignBytes : Structure() {
 //
 // The provided `ByteBuffer` MUST be direct — only direct buffers have a
 // stable native address that JNA can expose via `getDirectBufferPointer`.
+// Rust borrows [position, limit); position and limit are not changed.
 // The returned `ForeignBytes.ByValue` is only valid for the duration of
 // the FFI call; the Rust side treats it as a borrow.
 internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, ForeignBytes.ByValue> {
@@ -143,12 +152,14 @@ internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, Forei
         fb.len = remaining
         // Zero-length direct buffers: skip getDirectBufferPointer (platform-variable behavior)
         // and pass null. The Rust side treats (null, 0) as &[].
+        // getDirectBufferPointer ignores position(), so offset the pointer by it.
         fb.data =
             if (remaining == 0) {
                 null
             } else {
                 com.sun.jna.Native
                     .getDirectBufferPointer(value)
+                    ?.share(value.position().toLong())
             }
         return fb
     }
@@ -308,29 +319,81 @@ interface UniffiRustCallStatusErrorHandler<E> {
     fun lift(error_buf: RustBuffer.ByValue): E
 }
 
+/**
+ * Reusable native memory for the `RustCallStatus` out-parameter of Kotlin -> Rust calls.
+ *
+ * Every FFI function that can fail takes a pointer to a `RustCallStatus`, which Rust writes to
+ * only when the call fails. Passing a `UniffiRustCallStatus` JNA `Structure` for it means
+ * allocating the Structure (and its nested `RustBuffer` and native `Memory`) on every call, and
+ * JNA copying it to and from native memory by reflection before and after the call. That costs
+ * far more than the call itself. Instead, FFI functions take the status as a plain `Pointer` to
+ * this buffer, and a `Structure` is only built when Rust reports an error.
+ *
+ * Rust expects the caller to have set the status to success before the call, and leaves it alone
+ * when the call succeeds. One buffer per thread is enough, even when a call re-enters Rust from a
+ * callback interface on the same thread, as long as whoever reads a failure also resets the
+ * buffer (`takeFailure`). The buffer is then all zeros at every moment except between Rust
+ * writing a failure and the caller reading it, so an inner call's failure can't become the
+ * result of the call it's nested in, and a successful call reads the zeros Rust left untouched.
+ *
+ * Thread safety: each thread has its own buffer (a `ThreadLocal`), and Rust only writes to the
+ * status during the call, on the calling thread, so a buffer is never shared between threads.
+ *
+ * @suppress
+ */
+internal object UniffiRustCallStatusBuffer {
+    private val size: Int = UniffiRustCallStatus().size()
+
+    // Not `ThreadLocal.withInitial`, which needs Android API level 26.
+    private val buffer =
+        object : ThreadLocal<com.sun.jna.Memory>() {
+            override fun initialValue() =
+                com.sun.jna
+                    .Memory(size.toLong())
+                    .also { it.clear() }
+        }
+
+    // get() is nullable on some platforms (Android) and not on others (JDK).
+    // `!!` ensures it works in both environments.
+    // `get()` never returns a null value since we implement `initialValue()`.
+    fun get(): Pointer = buffer.get()!!
+
+    /** Copy a failed call's status out for the error handlers and reset the buffer to success. */
+    fun takeFailure(buffer: Pointer): UniffiRustCallStatus {
+        val status = UniffiRustCallStatus()
+        status.pointer.write(0, buffer.getByteArray(0, size), 0, size)
+        status.read()
+        buffer.setByte(0, UNIFFI_CALL_SUCCESS)
+        return status
+    }
+}
+
 // Helpers for calling Rust
 // In practice we usually need to be synchronized to call this safely, so it doesn't
 // synchronize itself
 
 // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
+//
+// `callback` receives a pointer to the `RustCallStatus` to pass to the FFI function.
 private inline fun <U, E : kotlin.Exception> uniffiRustCallWithError(
     errorHandler: UniffiRustCallStatusErrorHandler<E>,
-    callback: (UniffiRustCallStatus) -> U,
+    callback: (Pointer) -> U,
 ): U {
-    var status = UniffiRustCallStatus()
+    val status = UniffiRustCallStatusBuffer.get()
     val return_value = callback(status)
-    uniffiCheckCallStatus(errorHandler, status)
+    // `code` is the first field, a single byte.
+    if (status.getByte(0) != UNIFFI_CALL_SUCCESS) {
+        uniffiHandleCallError(errorHandler, UniffiRustCallStatusBuffer.takeFailure(status))
+    }
     return return_value
 }
 
-// Check UniffiRustCallStatus and throw an error if the call wasn't successful
-private fun <E : kotlin.Exception> uniffiCheckCallStatus(
+// Throw the exception for a failed call's UniffiRustCallStatus
+private fun <E : kotlin.Exception> uniffiHandleCallError(
     errorHandler: UniffiRustCallStatusErrorHandler<E>,
     status: UniffiRustCallStatus,
-) {
-    if (status.isSuccess()) {
-        return
-    } else if (status.isError()) {
+): Nothing {
+    if (status.isError()) {
         throw errorHandler.lift(status.error_buf)
     } else if (status.isPanic()) {
         // when the rust code sees a panic, it tries to construct a rustbuffer
@@ -342,7 +405,7 @@ private fun <E : kotlin.Exception> uniffiCheckCallStatus(
             throw InternalException("Rust panic")
         }
     } else {
-        throw InternalException("Unknown rust call status: $status.code")
+        throw InternalException("Unknown rust call status: ${status.code}")
     }
 }
 
@@ -359,8 +422,7 @@ object UniffiNullRustCallStatusErrorHandler : UniffiRustCallStatusErrorHandler<I
 }
 
 // Call a rust function that returns a plain value
-private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U =
-    uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
+private inline fun <U> uniffiRustCall(callback: (Pointer) -> U): U = uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 
 internal inline fun <T> uniffiTraitInterfaceCall(
     callStatus: UniffiRustCallStatus,
@@ -369,7 +431,7 @@ internal inline fun <T> uniffiTraitInterfaceCall(
 ) {
     try {
         writeReturn(makeCall())
-    } catch (e: kotlin.Exception) {
+    } catch (e: kotlin.Throwable) {
         val err =
             try {
                 e.stackTraceToString()
@@ -389,7 +451,7 @@ internal inline fun <T, reified E : Throwable> uniffiTraitInterfaceCallWithError
 ) {
     try {
         writeReturn(makeCall())
-    } catch (e: kotlin.Exception) {
+    } catch (e: kotlin.Throwable) {
         if (e is E) {
             callStatus.code = UNIFFI_CALL_ERROR
             callStatus.error_buf = lowerError(e)
@@ -1026,23 +1088,24 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "cfait"))
+        uniffiEnsureInitialized()
     }
 
     internal fun ensureInitialized() = Unit
 
     external fun uniffi_cfait_fn_clone_cfaitmobile(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Long
 
     external fun uniffi_cfait_fn_free_cfaitmobile(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_constructor_cfaitmobile_new(
         `androidFilesDir`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Long
 
     external fun uniffi_cfait_fn_method_cfaitmobile_add_alias(
@@ -1096,7 +1159,7 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_create_debug_export(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_create_local_calendar(
@@ -1173,38 +1236,38 @@ internal object UniffiLib {
         `location`: RustBuffer.ByValue,
         `radiusM`: Int,
         `entering`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_evaluate_location_reminders(
         `ptr`: Long,
         `lat`: Double,
         `lon`: Double,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_export_local_ics(
         `ptr`: Long,
         `calendarHref`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_export_locations_gpx(
         `ptr`: Long,
         `uid`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_extract_highlight_terms(
         `ptr`: Long,
         `query`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_extract_list_prefix(
         `ptr`: Long,
         `line`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_finish_oidc_login(
@@ -1214,59 +1277,59 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_available_locales(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_calendars(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_config(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_current_data_dir(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_daily_note_uid(
         `ptr`: Long,
         `dateStr`: RustBuffer.ByValue,
         `calendarHref`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_firing_alarms(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_help_data(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_location_coords(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_location_reminders(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_next_alarm_timestamp(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_ongoing_tasks(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_or_create_daily_note(
@@ -1284,7 +1347,7 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_syntax_help(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_task_by_uid(
@@ -1295,7 +1358,7 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_get_task_tree_markdown(
         `ptr`: Long,
         `uid`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_tasks_related_to(
@@ -1308,12 +1371,12 @@ internal object UniffiLib {
         `rawWord`: RustBuffer.ByValue,
         `kind`: RustBuffer.ByValue,
         `contextUid`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_version_info(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_view_tasks(
@@ -1323,40 +1386,40 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_has_any_tasks(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Byte
 
     external fun uniffi_cfait_fn_method_cfaitmobile_has_location_reminders(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Byte
 
     external fun uniffi_cfait_fn_method_cfaitmobile_has_unsynced_changes(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Byte
 
     external fun uniffi_cfait_fn_method_cfaitmobile_import_local_ics(
         `ptr`: Long,
         `calendarHref`: RustBuffer.ByValue,
         `icsContent`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_is_oidc_signed_in(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Byte
 
     external fun uniffi_cfait_fn_method_cfaitmobile_isolate_calendar(
         `ptr`: Long,
         `href`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_load_from_cache(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_log_message(
@@ -1364,7 +1427,7 @@ internal object UniffiLib {
         `level`: RustBuffer.ByValue,
         `tag`: RustBuffer.ByValue,
         `message`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_migrate_local_to(
@@ -1377,7 +1440,7 @@ internal object UniffiLib {
         `ptr`: Long,
         `href`: RustBuffer.ByValue,
         `direction`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_move_task(
@@ -1394,7 +1457,7 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_oidc_logout(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_open_wiki_link(
@@ -1407,26 +1470,26 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_parse_alias_values(
         `ptr`: Long,
         `input`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_parse_duration_string(
         `ptr`: Long,
         `val`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_parse_smart_string(
         `ptr`: Long,
         `input`: RustBuffer.ByValue,
         `isSearch`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_parse_snooze_target(
         `ptr`: Long,
         `val`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_pause_task(
@@ -1436,13 +1499,13 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_redo(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_remove_alias(
         `ptr`: Long,
         `key`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_remove_dependency(
@@ -1460,14 +1523,14 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_resolve_location_coords(
         `ptr`: Long,
         `name`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_resolve_selection_aliases(
         `ptr`: Long,
         `selection`: RustBuffer.ByValue,
         `isLocation`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_restore_task_tree(
@@ -1483,20 +1546,20 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_save_config(
         `ptr`: Long,
         `config`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_set_calendar_visibility(
         `ptr`: Long,
         `href`: RustBuffer.ByValue,
         `visible`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_set_default_calendar(
         `ptr`: Long,
         `href`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_set_journal_date(
@@ -1507,7 +1570,7 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_set_locale(
         `ptr`: Long,
         `locale`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_set_parent(
@@ -1562,7 +1625,7 @@ internal object UniffiLib {
         `ptr`: Long,
         `input`: RustBuffer.ByValue,
         `cursorByteIdx`: Int,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_sync(`ptr`: Long): Long
@@ -1578,7 +1641,7 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_toggle_all_calendars(
         `ptr`: Long,
         `showAll`: Byte,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun uniffi_cfait_fn_method_cfaitmobile_toggle_pin(
@@ -1598,7 +1661,7 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_method_cfaitmobile_undo(
         `ptr`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_update_local_calendar(
@@ -1629,30 +1692,30 @@ internal object UniffiLib {
 
     external fun uniffi_cfait_fn_func_init_panic_hook(
         `cacheDir`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
-    external fun uniffi_cfait_fn_func_init_tokio_runtime(uniffi_out_err: UniffiRustCallStatus): Unit
+    external fun uniffi_cfait_fn_func_init_tokio_runtime(uniffi_out_err: Pointer): Unit
 
     external fun ffi_cfait_rustbuffer_alloc(
         `size`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun ffi_cfait_rustbuffer_from_bytes(
         `bytes`: ForeignBytes.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun ffi_cfait_rustbuffer_free(
         `buf`: RustBuffer.ByValue,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 
     external fun ffi_cfait_rustbuffer_reserve(
         `buf`: RustBuffer.ByValue,
         `additional`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun ffi_cfait_rust_future_poll_u8(
@@ -1667,7 +1730,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_u8(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Int
 
     external fun ffi_cfait_rust_future_poll_i8(
@@ -1682,7 +1745,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_i8(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Byte
 
     external fun ffi_cfait_rust_future_poll_u16(
@@ -1697,7 +1760,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_u16(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Int
 
     external fun ffi_cfait_rust_future_poll_i16(
@@ -1712,7 +1775,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_i16(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Short
 
     external fun ffi_cfait_rust_future_poll_u32(
@@ -1727,7 +1790,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_u32(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Int
 
     external fun ffi_cfait_rust_future_poll_i32(
@@ -1742,7 +1805,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_i32(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Int
 
     external fun ffi_cfait_rust_future_poll_u64(
@@ -1757,7 +1820,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_u64(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Long
 
     external fun ffi_cfait_rust_future_poll_i64(
@@ -1772,7 +1835,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_i64(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Long
 
     external fun ffi_cfait_rust_future_poll_f32(
@@ -1787,7 +1850,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_f32(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Float
 
     external fun ffi_cfait_rust_future_poll_f64(
@@ -1802,7 +1865,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_f64(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Double
 
     external fun ffi_cfait_rust_future_poll_rust_buffer(
@@ -1817,7 +1880,7 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_rust_buffer(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
     external fun ffi_cfait_rust_future_poll_void(
@@ -1832,13 +1895,13 @@ internal object UniffiLib {
 
     external fun ffi_cfait_rust_future_complete_void(
         `handle`: Long,
-        uniffi_out_err: UniffiRustCallStatus,
+        uniffi_out_err: Pointer,
     ): Unit
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
     // Get the bindings contract version from our ComponentInterface
-    val bindings_contract_version = 30
+    val bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     val scaffolding_contract_version = lib.ffi_cfait_uniffi_contract_version()
     if (bindings_contract_version != scaffolding_contract_version) {
@@ -1848,322 +1911,322 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_cfait_checksum_func_init_panic_hook() and 0xFFFF) != 13852) {
+    if ((lib.uniffi_cfait_checksum_func_init_panic_hook() and 0xFFFF) != 39736) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_func_init_tokio_runtime() and 0xFFFF) != 41225) {
+    if ((lib.uniffi_cfait_checksum_func_init_tokio_runtime() and 0xFFFF) != 6898) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_alias() and 0xFFFF) != 20931) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_alias() and 0xFFFF) != 44346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_dependency() and 0xFFFF) != 10454) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_dependency() and 0xFFFF) != 29483) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_related_to() and 0xFFFF) != 33443) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_related_to() and 0xFFFF) != 38454) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_session() and 0xFFFF) != 34089) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_session() and 0xFFFF) != 22700) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_task_smart() and 0xFFFF) != 36143) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_task_smart() and 0xFFFF) != 18708) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_task_with_description() and 0xFFFF) != 63009) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_add_task_with_description() and 0xFFFF) != 45705) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_change_priority() and 0xFFFF) != 13856) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_change_priority() and 0xFFFF) != 26726) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_connect() and 0xFFFF) != 2036) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_connect() and 0xFFFF) != 15059) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_debug_export() and 0xFFFF) != 43759) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_debug_export() and 0xFFFF) != 6984) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_local_calendar() and 0xFFFF) != 55642) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_local_calendar() and 0xFFFF) != 40070) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_missing_calendar_events() and 0xFFFF) != 25486) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_missing_calendar_events() and 0xFFFF) != 37092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_remote_calendar() and 0xFFFF) != 52273) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_remote_calendar() and 0xFFFF) != 48578) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_wiki_page() and 0xFFFF) != 37800) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_create_wiki_page() and 0xFFFF) != 50225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_all_calendar_events() and 0xFFFF) != 30790) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_all_calendar_events() and 0xFFFF) != 4111) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_local_calendar() and 0xFFFF) != 58138) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_local_calendar() and 0xFFFF) != 51615) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_session() and 0xFFFF) != 36570) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_session() and 0xFFFF) != 53963) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_task() and 0xFFFF) != 12336) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_task() and 0xFFFF) != 60398) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_task_tree() and 0xFFFF) != 30581) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_delete_task_tree() and 0xFFFF) != 42441) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_dismiss_alarm() and 0xFFFF) != 58482) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_dismiss_alarm() and 0xFFFF) != 51387) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_dispatch() and 0xFFFF) != 35486) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_dispatch() and 0xFFFF) != 10849) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_duplicate_task_tree() and 0xFFFF) != 36936) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_duplicate_task_tree() and 0xFFFF) != 57779) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_edit_session() and 0xFFFF) != 60746) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_edit_session() and 0xFFFF) != 26366) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_empty_trash() and 0xFFFF) != 9690) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_empty_trash() and 0xFFFF) != 27927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_evaluate_location_alert() and 0xFFFF) != 24990) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_evaluate_location_alert() and 0xFFFF) != 930) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_evaluate_location_reminders() and 0xFFFF) != 54485) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_evaluate_location_reminders() and 0xFFFF) != 24081) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_export_local_ics() and 0xFFFF) != 7714) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_export_local_ics() and 0xFFFF) != 28424) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_export_locations_gpx() and 0xFFFF) != 38277) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_export_locations_gpx() and 0xFFFF) != 10711) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_extract_highlight_terms() and 0xFFFF) != 53985) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_extract_highlight_terms() and 0xFFFF) != 33298) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_extract_list_prefix() and 0xFFFF) != 48803) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_extract_list_prefix() and 0xFFFF) != 7865) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_finish_oidc_login() and 0xFFFF) != 36129) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_finish_oidc_login() and 0xFFFF) != 46758) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_available_locales() and 0xFFFF) != 45059) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_available_locales() and 0xFFFF) != 43685) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_calendars() and 0xFFFF) != 57068) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_calendars() and 0xFFFF) != 35003) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_config() and 0xFFFF) != 16761) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_config() and 0xFFFF) != 57299) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_current_data_dir() and 0xFFFF) != 8841) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_current_data_dir() and 0xFFFF) != 51238) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_daily_note_uid() and 0xFFFF) != 18938) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_daily_note_uid() and 0xFFFF) != 1634) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_firing_alarms() and 0xFFFF) != 15758) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_firing_alarms() and 0xFFFF) != 27650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_help_data() and 0xFFFF) != 8542) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_help_data() and 0xFFFF) != 31306) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_location_coords() and 0xFFFF) != 47409) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_location_coords() and 0xFFFF) != 56690) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_location_reminders() and 0xFFFF) != 57895) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_location_reminders() and 0xFFFF) != 10971) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_next_alarm_timestamp() and 0xFFFF) != 39485) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_next_alarm_timestamp() and 0xFFFF) != 16507) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_ongoing_tasks() and 0xFFFF) != 42174) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_ongoing_tasks() and 0xFFFF) != 3707) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_or_create_daily_note() and 0xFFFF) != 34732) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_or_create_daily_note() and 0xFFFF) != 37798) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_random_task_uid() and 0xFFFF) != 59673) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_random_task_uid() and 0xFFFF) != 33855) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_syntax_help() and 0xFFFF) != 32429) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_syntax_help() and 0xFFFF) != 23715) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_task_by_uid() and 0xFFFF) != 1396) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_task_by_uid() and 0xFFFF) != 65505) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_task_tree_markdown() and 0xFFFF) != 11002) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_task_tree_markdown() and 0xFFFF) != 58801) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to() and 0xFFFF) != 37777) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to() and 0xFFFF) != 16440) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_token_context() and 0xFFFF) != 4023) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_token_context() and 0xFFFF) != 12634) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_version_info() and 0xFFFF) != 23909) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_version_info() and 0xFFFF) != 65258) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_view_tasks() and 0xFFFF) != 11383) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_view_tasks() and 0xFFFF) != 9491) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_any_tasks() and 0xFFFF) != 46588) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_any_tasks() and 0xFFFF) != 22578) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_location_reminders() and 0xFFFF) != 40878) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_location_reminders() and 0xFFFF) != 35764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_unsynced_changes() and 0xFFFF) != 26396) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_has_unsynced_changes() and 0xFFFF) != 19113) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_import_local_ics() and 0xFFFF) != 30933) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_import_local_ics() and 0xFFFF) != 17111) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_is_oidc_signed_in() and 0xFFFF) != 11090) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_is_oidc_signed_in() and 0xFFFF) != 63214) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_isolate_calendar() and 0xFFFF) != 31406) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_isolate_calendar() and 0xFFFF) != 8362) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_load_from_cache() and 0xFFFF) != 26455) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_load_from_cache() and 0xFFFF) != 12813) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_log_message() and 0xFFFF) != 6951) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_log_message() and 0xFFFF) != 26360) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_migrate_local_to() and 0xFFFF) != 34749) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_migrate_local_to() and 0xFFFF) != 37132) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_calendar() and 0xFFFF) != 8547) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_calendar() and 0xFFFF) != 47764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_task() and 0xFFFF) != 34881) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_task() and 0xFFFF) != 42135) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_task_tree() and 0xFFFF) != 45149) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_move_task_tree() and 0xFFFF) != 13450) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_oidc_logout() and 0xFFFF) != 52861) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_oidc_logout() and 0xFFFF) != 64650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_open_wiki_link() and 0xFFFF) != 61662) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_open_wiki_link() and 0xFFFF) != 16880) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_alias_values() and 0xFFFF) != 65185) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_alias_values() and 0xFFFF) != 5330) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_duration_string() and 0xFFFF) != 50754) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_duration_string() and 0xFFFF) != 38131) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_smart_string() and 0xFFFF) != 13932) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_smart_string() and 0xFFFF) != 19417) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_snooze_target() and 0xFFFF) != 40321) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_snooze_target() and 0xFFFF) != 64305) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_pause_task() and 0xFFFF) != 13884) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_pause_task() and 0xFFFF) != 57696) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_redo() and 0xFFFF) != 56145) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_redo() and 0xFFFF) != 57824) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_alias() and 0xFFFF) != 19509) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_alias() and 0xFFFF) != 22433) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_dependency() and 0xFFFF) != 58867) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_dependency() and 0xFFFF) != 2178) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_related_to() and 0xFFFF) != 592) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_remove_related_to() and 0xFFFF) != 18167) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_resolve_location_coords() and 0xFFFF) != 7991) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_resolve_location_coords() and 0xFFFF) != 55438) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_resolve_selection_aliases() and 0xFFFF) != 37748) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_resolve_selection_aliases() and 0xFFFF) != 24248) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_restore_task_tree() and 0xFFFF) != 16780) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_restore_task_tree() and 0xFFFF) != 49472) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_reveal_task() and 0xFFFF) != 2404) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_reveal_task() and 0xFFFF) != 61863) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_save_config() and 0xFFFF) != 10046) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_save_config() and 0xFFFF) != 56628) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_calendar_visibility() and 0xFFFF) != 43912) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_calendar_visibility() and 0xFFFF) != 38921) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_default_calendar() and 0xFFFF) != 26251) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_default_calendar() and 0xFFFF) != 3205) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_journal_date() and 0xFFFF) != 18455) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_journal_date() and 0xFFFF) != 21051) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_locale() and 0xFFFF) != 3255) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_locale() and 0xFFFF) != 5935) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_parent() and 0xFFFF) != 47671) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_parent() and 0xFFFF) != 64595) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_status_cancelled() and 0xFFFF) != 2093) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_status_cancelled() and 0xFFFF) != 18846) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_status_process() and 0xFFFF) != 4201) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_status_process() and 0xFFFF) != 48732) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_should_keep_notification() and 0xFFFF) != 49921) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_should_keep_notification() and 0xFFFF) != 40090) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_snooze_alarm() and 0xFFFF) != 32966) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_snooze_alarm() and 0xFFFF) != 49307) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_start_oidc_login() and 0xFFFF) != 10158) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_start_oidc_login() and 0xFFFF) != 26677) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_start_task() and 0xFFFF) != 9033) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_start_task() and 0xFFFF) != 64150) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_stop_task() and 0xFFFF) != 1742) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_stop_task() and 0xFFFF) != 61472) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_suggest() and 0xFFFF) != 6988) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_suggest() and 0xFFFF) != 30275) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync() and 0xFFFF) != 34697) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync() and 0xFFFF) != 34531) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync_journal() and 0xFFFF) != 39496) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync_journal() and 0xFFFF) != 18482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync_task_tree_from_markdown() and 0xFFFF) != 37155) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_sync_task_tree_from_markdown() and 0xFFFF) != 29668) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_all_calendars() and 0xFFFF) != 23727) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_all_calendars() and 0xFFFF) != 39722) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_pin() and 0xFFFF) != 17464) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_pin() and 0xFFFF) != 57034) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_task() and 0xFFFF) != 62107) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_task() and 0xFFFF) != 28881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_task_shift() and 0xFFFF) != 46577) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_toggle_task_shift() and 0xFFFF) != 12577) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_undo() and 0xFFFF) != 14759) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_undo() and 0xFFFF) != 25296) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_local_calendar() and 0xFFFF) != 59729) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_local_calendar() and 0xFFFF) != 42530) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_remote_calendar() and 0xFFFF) != 34733) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_remote_calendar() and 0xFFFF) != 48322) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_task_description() and 0xFFFF) != 32761) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_task_description() and 0xFFFF) != 62664) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_task_smart() and 0xFFFF) != 43938) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_update_task_smart() and 0xFFFF) != 47698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_constructor_cfaitmobile_new() and 0xFFFF) != 58247) {
+    if ((lib.uniffi_cfait_checksum_constructor_cfaitmobile_new() and 0xFFFF) != 10040) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2199,7 +2262,8 @@ internal object uniffiRustFutureContinuationCallbackImpl : UniffiRustFutureConti
 internal suspend fun <T, F, E : kotlin.Exception> uniffiRustCallAsync(
     rustFuture: Long,
     pollFunc: (Long, UniffiRustFutureContinuationCallback, Long) -> Unit,
-    completeFunc: (Long, UniffiRustCallStatus) -> F,
+    // Takes a pointer to the call status, see `UniffiRustCallStatusBuffer`.
+    completeFunc: (Long, Pointer) -> F,
     freeFunc: (Long) -> Unit,
     liftFunc: (F) -> T,
     errorHandler: UniffiRustCallStatusErrorHandler<E>,
@@ -2216,6 +2280,9 @@ internal suspend fun <T, F, E : kotlin.Exception> uniffiRustCallAsync(
                 }
         } while (pollResult != UNIFFI_RUST_FUTURE_POLL_READY)
 
+        // Polling takes no call status. Completing does, and runs on whichever thread resumed
+        // this coroutine. That's fine: the call doesn't suspend, so it acquires and releases a
+        // status buffer of that thread around a single synchronous FFI call.
         return liftFunc(
             uniffiRustCallWithError(errorHandler, { status -> completeFunc(rustFuture, status) }),
         )
@@ -3234,7 +3301,13 @@ open class CfaitMobile :
             throw InternalException("uniffiCloneHandle() called on NoHandle object")
         }
         return uniffiRustCall { status ->
-            UniffiLib.uniffi_cfait_fn_clone_cfaitmobile(handle, status)
+            UniffiLib.uniffi_cfait_fn_clone_cfaitmobile(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference
+                    .reachabilityFence(this)
+            }
         }
     }
 
