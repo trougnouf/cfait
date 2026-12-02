@@ -149,9 +149,9 @@ fn true_caret_x(editor: &GraphicsEditor) -> f32 {
     layout.last().map(|l| l.w).unwrap_or(0.0)
 }
 
-fn caret_x(sel: &Option<Selection>) -> f32 {
+fn caret_x(sel: &Selection) -> f32 {
     match sel {
-        Some(Selection::Caret(Point { x, .. })) => *x,
+        Selection::Caret(Point { x, .. }) => *x,
         _ => f32::NAN,
     }
 }

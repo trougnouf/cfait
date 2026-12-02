@@ -227,11 +227,14 @@ linux-keyutils-keyring-store = "1.0"
 #   from one link to an adjacent one removes the stale underline
 #   (https://codeberg.org/trougnouf/cfait/issues/109,
 #    upstream PR: https://github.com/iced-rs/iced/compare/master...trougnouf:iced:fix/rich-link-hover-redraw)
-# - `iced_graphics::Editor::selection()`/`highlight()` return `None`/skip
-#   instead of panicking with `Line layout should be cached` when the caret
-#   line has no cached layout (e.g. a redraw pass after a large paste runs
-#   before the next layout phase re-shapes the buffer)
-#   (upstream PR: https://github.com/iced-rs/iced/pull/3491)
+# - `iced_graphics::Editor::selection()`/`highlight()` tolerate a caret line
+#   with no cached layout (e.g. a redraw pass after a large paste runs before
+#   the next layout phase re-shapes the buffer) instead of panicking with
+#   `Line layout should be cached`; the public trait signature is unchanged so
+#   the registry copy of iced_widget 0.14.2 (pulled in by iced_aw) still
+#   compiles against the patched iced_core
+#   (upstream PR: https://github.com/iced-rs/iced/pull/3491, backported in
+#   non-breaking form)
 # Every crate of the iced workspace is patched so the whole stack resolves
 # from a single source — the fork's manifests link workspace members by
 # path, and mixing git and registry copies of e.g. iced_core breaks the
