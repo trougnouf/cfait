@@ -80,7 +80,7 @@ private val italicUnder = Regex("""_(.+?)_""")
 private val inlineCode = Regex("""`(.+?)`""")
 
 /** Strip inline markdown markers (bold, italic, code, strikethrough) for plain display. */
-private fun stripMarkdown(text: String): String {
+internal fun stripMarkdown(text: String): String {
     return text
         .replace(boldDoubleStar, "$1")
         .replace(boldDoubleUnder, "$1")

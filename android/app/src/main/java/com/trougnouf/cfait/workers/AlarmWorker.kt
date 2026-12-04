@@ -11,6 +11,7 @@ import com.trougnouf.cfait.CfaitApplication
 import com.trougnouf.cfait.util.AlarmScheduler
 import com.trougnouf.cfait.util.NotificationHelper
 import com.trougnouf.cfait.widget.updateAllTaskListWidgets
+import com.trougnouf.cfait.widget.updateAllTodayNoteWidgets
 import kotlinx.coroutines.CancellationException
 
 class AlarmWorker(
@@ -77,6 +78,7 @@ class AlarmWorker(
             // The pre-alarm sync may have pulled in changes from other
             // clients; refresh the widgets even if the UI is not open.
             updateAllTaskListWidgets(context)
+            updateAllTodayNoteWidgets(context)
 
             Result.success()
         } catch (e: Exception) {

@@ -135,6 +135,33 @@
             </intent-filter>
         </activity>
 
+        <!-- Today's note widget -->
+        <receiver
+            android:name=".widget.TodayNoteWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_today_note"
+        >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/today_note_widget_info"
+            />
+        </receiver>
+
+        <!-- Today's note widget configuration activity -->
+        <activity
+            android:name=".widget.TodayNoteWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
+        >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Widget configuration activity -->
         <activity
             android:name=".widget.TaskListWidgetConfigActivity"

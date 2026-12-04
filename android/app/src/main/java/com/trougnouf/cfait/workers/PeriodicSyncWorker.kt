@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.trougnouf.cfait.widget.updateAllTaskListWidgets
+import com.trougnouf.cfait.widget.updateAllTodayNoteWidgets
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.trougnouf.cfait.CfaitApplication
@@ -53,6 +54,7 @@ class PeriodicSyncWorker(
 
             // Update widgets with fresh data after sync
             updateAllTaskListWidgets(context)
+            updateAllTodayNoteWidgets(context)
 
             // Notify UI to refresh if open
             val intent = Intent(NotificationActionWorker.BROADCAST_REFRESH)

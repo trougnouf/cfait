@@ -475,6 +475,20 @@ pub struct MobileViewData {
     pub selected_journal_uid: Option<String>,
 }
 
+/// One VJOURNAL-capable collection and its daily note for a given date, for
+/// the Android today-note home-screen widget.
+#[derive(uniffi::Record)]
+pub struct MobileTodayNote {
+    pub calendar_href: String,
+    pub calendar_name: String,
+    pub calendar_color: Option<String>,
+    /// The day's entry in this collection, when one exists.
+    pub entry_uid: Option<String>,
+    /// Prose-only preview of the entry's body (shadow lines stripped), capped
+    /// so the FFI transfer stays small; empty when there is no entry.
+    pub preview: String,
+}
+
 #[derive(uniffi::Record)]
 pub struct MobileAlarmInfo {
     pub task_uid: String,
@@ -938,6 +952,65 @@ impl CfaitMobile {
         store
             .get_journal_entry(&calendar_href, date)
             .map(|t| t.uid.clone())
+    }
+
+    /// All visible, VJOURNAL-capable collections with their daily note for
+    /// `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
+    /// today-note home-screen widget. Collections that already have an entry
+    /// for the date sort first, then the configured collection order applies.
+    pub fn get_today_notes(&self, date_str: String) -> Vec<MobileTodayNote> {
+        let date = chrono::NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
+            .unwrap_or_else(|_| chrono::Local::now().date_naive());
+        let config = Config::load(self.ctx.as_ref()).unwrap_or_default();
+        let cals = load_all_calendar_entries(self.ctx.as_ref());
+        let store = self.controller.store.blocking_lock();
+        let mut out: Vec<MobileTodayNote> = Vec::new();
+        for c in &cals {
+            let supports = if c.href.starts_with("local://") {
+                true
+            } else {
+                c.supports_vjournal.unwrap_or(false)
+            };
+            if !supports
+                || config.hidden_calendars.contains(&c.href)
+                || config.disabled_calendars.contains(&c.href)
+                || crate::storage::is_system_calendar(&c.href)
+            {
+                continue;
+            }
+            let (entry_uid, preview) = match store.get_journal_entry(&c.href, date) {
+                Some(t) => (
+                    Some(t.uid.clone()),
+                    crate::model::extractor::description_prose(&t.description)
+                        .chars()
+                        .take(2000)
+                        .collect(),
+                ),
+                None => (None, String::new()),
+            };
+            out.push(MobileTodayNote {
+                calendar_href: c.href.clone(),
+                calendar_name: c.name.clone(),
+                calendar_color: c.color.clone(),
+                entry_uid,
+                preview,
+            });
+        }
+        let order = &config.collection_order;
+        out.sort_by(
+            |a, b| match (a.entry_uid.is_some(), b.entry_uid.is_some()) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => crate::model::compare_calendars(
+                    &a.calendar_href,
+                    &a.calendar_name,
+                    &b.calendar_href,
+                    &b.calendar_name,
+                    order,
+                ),
+            },
+        );
+        out
     }
 
     pub fn get_task_tree_markdown(&self, uid: String) -> String {

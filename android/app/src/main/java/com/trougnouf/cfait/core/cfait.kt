@@ -963,6 +963,8 @@ internal object IntegrityCheckingUniffiLib {
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to(): Int
 
+    external fun uniffi_cfait_checksum_method_cfaitmobile_get_today_notes(): Int
+
     external fun uniffi_cfait_checksum_method_cfaitmobile_get_token_context(): Int
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_get_version_info(): Int
@@ -1365,6 +1367,12 @@ internal object UniffiLib {
         `ptr`: Long,
         `uid`: RustBuffer.ByValue,
     ): Long
+
+    external fun uniffi_cfait_fn_method_cfaitmobile_get_today_notes(
+        `ptr`: Long,
+        `dateStr`: RustBuffer.ByValue,
+        uniffi_out_err: Pointer,
+    ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_get_token_context(
         `ptr`: Long,
@@ -2056,6 +2064,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to() and 0xFFFF) != 16440) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_today_notes() and 0xFFFF) != 23952) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_token_context() and 0xFFFF) != 12634) {
@@ -2968,6 +2979,14 @@ public interface CfaitMobileInterface {
     fun `getTaskTreeMarkdown`(`uid`: kotlin.String): kotlin.String
 
     suspend fun `getTasksRelatedTo`(`uid`: kotlin.String): List<MobileRelatedTask>
+
+    /**
+     * All visible, VJOURNAL-capable collections with their daily note for
+     * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
+     * today-note home-screen widget. Collections that already have an entry
+     * for the date sort first, then the configured collection order applies.
+     */
+    fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote>
 
     fun `getTokenContext`(
         `rawWord`: kotlin.String,
@@ -4173,6 +4192,25 @@ open class CfaitMobile :
             { FfiConverterSequenceTypeMobileRelatedTask.lift(it) },
             // Error FFI converter
             UniffiNullRustCallStatusErrorHandler,
+        )
+
+    /**
+     * All visible, VJOURNAL-capable collections with their daily note for
+     * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
+     * today-note home-screen widget. Collections that already have an entry
+     * for the date sort first, then the configured collection order applies.
+     */
+    override fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote> =
+        FfiConverterSequenceTypeMobileTodayNote.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_cfait_fn_method_cfaitmobile_get_today_notes(
+                        it,
+                        FfiConverterString.lower(`dateStr`),
+                        _status,
+                    )
+                }
+            },
         )
 
     override fun `getTokenContext`(
@@ -6903,6 +6941,61 @@ public object FfiConverterTypeMobileTaskSummary : FfiConverterRustBuffer<MobileT
     }
 }
 
+/**
+ * One VJOURNAL-capable collection and its daily note for a given date, for
+ * the Android today-note home-screen widget.
+ */
+data class MobileTodayNote(
+    var `calendarHref`: kotlin.String,
+    var `calendarName`: kotlin.String,
+    var `calendarColor`: kotlin.String?,
+    /**
+     * The day's entry in this collection, when one exists.
+     */
+    var `entryUid`: kotlin.String?,
+    /**
+     * Prose-only preview of the entry's body (shadow lines stripped), capped
+     * so the FFI transfer stays small; empty when there is no entry.
+     */
+    var `preview`: kotlin.String,
+) {
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileTodayNote : FfiConverterRustBuffer<MobileTodayNote> {
+    override fun read(buf: ByteBuffer): MobileTodayNote =
+        MobileTodayNote(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+        )
+
+    override fun allocationSize(value: MobileTodayNote) =
+        (
+            FfiConverterString.allocationSize(value.`calendarHref`) +
+                FfiConverterString.allocationSize(value.`calendarName`) +
+                FfiConverterOptionalString.allocationSize(value.`calendarColor`) +
+                FfiConverterOptionalString.allocationSize(value.`entryUid`) +
+                FfiConverterString.allocationSize(value.`preview`)
+        )
+
+    override fun write(
+        value: MobileTodayNote,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`calendarHref`, buf)
+        FfiConverterString.write(value.`calendarName`, buf)
+        FfiConverterOptionalString.write(value.`calendarColor`, buf)
+        FfiConverterOptionalString.write(value.`entryUid`, buf)
+        FfiConverterString.write(value.`preview`, buf)
+    }
+}
+
 data class MobileVersionInfo(
     var `version`: kotlin.String,
     var `commit`: kotlin.String,
@@ -9195,6 +9288,34 @@ public object FfiConverterSequenceTypeMobileTaskSummary : FfiConverterRustBuffer
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeMobileTaskSummary.write(it, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMobileTodayNote : FfiConverterRustBuffer<List<MobileTodayNote>> {
+    override fun read(buf: ByteBuffer): List<MobileTodayNote> {
+        val len = buf.getInt()
+        return List<MobileTodayNote>(len) {
+            FfiConverterTypeMobileTodayNote.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MobileTodayNote>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMobileTodayNote.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(
+        value: List<MobileTodayNote>,
+        buf: ByteBuffer,
+    ) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMobileTodayNote.write(it, buf)
         }
     }
 }

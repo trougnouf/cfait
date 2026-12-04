@@ -71,6 +71,7 @@ import com.trougnouf.cfait.workers.CalendarMigrationWorker
 import com.trougnouf.cfait.workers.CalendarSyncWorker
 import com.trougnouf.cfait.workers.NotificationActionWorker
 import com.trougnouf.cfait.widget.updateAllTaskListWidgets
+import com.trougnouf.cfait.widget.updateAllTodayNoteWidgets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -402,6 +403,7 @@ fun CfaitNavHost(
 
                 // Update widgets so they reflect mutations immediately
                 updateAllTaskListWidgets(context)
+                updateAllTodayNoteWidgets(context)
 
                 // Dynamically update Background Sync Worker based on config
                 val interval = config.autoRefreshInterval
