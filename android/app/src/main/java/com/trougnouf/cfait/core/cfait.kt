@@ -2066,7 +2066,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to() and 0xFFFF) != 16440) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_today_notes() and 0xFFFF) != 23952) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_today_notes() and 0xFFFF) != 4130) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_token_context() and 0xFFFF) != 12634) {
@@ -2983,8 +2983,8 @@ public interface CfaitMobileInterface {
     /**
      * All visible, VJOURNAL-capable collections with their daily note for
      * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-     * today-note home-screen widget. Collections that already have an entry
-     * for the date sort first, then the configured collection order applies.
+     * today-note home-screen widget. Sorted in the normal collection order
+     * (the configured `collection_order`, then name).
      */
     fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote>
 
@@ -4197,8 +4197,8 @@ open class CfaitMobile :
     /**
      * All visible, VJOURNAL-capable collections with their daily note for
      * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-     * today-note home-screen widget. Collections that already have an entry
-     * for the date sort first, then the configured collection order applies.
+     * today-note home-screen widget. Sorted in the normal collection order
+     * (the configured `collection_order`, then name).
      */
     override fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote> =
         FfiConverterSequenceTypeMobileTodayNote.lift(

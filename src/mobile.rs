@@ -956,8 +956,8 @@ impl CfaitMobile {
 
     /// All visible, VJOURNAL-capable collections with their daily note for
     /// `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-    /// today-note home-screen widget. Collections that already have an entry
-    /// for the date sort first, then the configured collection order applies.
+    /// today-note home-screen widget. Sorted in the normal collection order
+    /// (the configured `collection_order`, then name).
     pub fn get_today_notes(&self, date_str: String) -> Vec<MobileTodayNote> {
         let date = chrono::NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
             .unwrap_or_else(|_| chrono::Local::now().date_naive());
@@ -997,19 +997,15 @@ impl CfaitMobile {
             });
         }
         let order = &config.collection_order;
-        out.sort_by(
-            |a, b| match (a.entry_uid.is_some(), b.entry_uid.is_some()) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                _ => crate::model::compare_calendars(
-                    &a.calendar_href,
-                    &a.calendar_name,
-                    &b.calendar_href,
-                    &b.calendar_name,
-                    order,
-                ),
-            },
-        );
+        out.sort_by(|a, b| {
+            crate::model::compare_calendars(
+                &a.calendar_href,
+                &a.calendar_name,
+                &b.calendar_href,
+                &b.calendar_name,
+                order,
+            )
+        });
         out
     }
 

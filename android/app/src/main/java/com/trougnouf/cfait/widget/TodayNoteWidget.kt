@@ -19,10 +19,7 @@ import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.ColorFilter
 import androidx.glance.GlanceTheme
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -40,11 +37,9 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
@@ -60,6 +55,8 @@ import com.trougnouf.cfait.util.NotificationHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Action parameter key carrying the collection href for today-note callbacks. */
@@ -67,6 +64,16 @@ internal val TodayNoteHrefKey = ActionParameters.Key<String>("today_note_href")
 
 /** Action parameter key carrying the cycle direction (+1/-1) for the collection switcher. */
 internal val TodayNoteDirKey = ActionParameters.Key<Int>("today_note_dir")
+
+/** Widget modes: show all capable collections, or a single pinned one. */
+internal const val MODE_ALL_COLLECTIONS = 0
+internal const val MODE_SINGLE_COLLECTION = 1
+
+/**
+ * How many collection buttons fit side by side in the widget header before
+ * falling back to a single ‹ name › cycler.
+ */
+private const val MAX_HEADER_BUTTONS = 4
 
 /** Today's date as YYYY-MM-DD, the daily-note key format. */
 internal fun todayDateStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -83,6 +90,25 @@ private fun alwaysOnSet(context: Context, suffix: String): Set<String> =
     prefs(context).getStringSet(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + suffix, emptySet())
         ?.toSet() ?: emptySet()
 
+private fun calColor(note: MobileTodayNote): Color =
+    note.calendarColor?.let { hex ->
+        try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Exception) { null }
+    } ?: Color.Gray
+
+/**
+ * The collections this widget instance shows: the pinned one in single
+ * collection mode, all capable ones otherwise.
+ */
+internal fun shownNotes(
+    notes: List<MobileTodayNote>,
+    mode: Int,
+    pinnedHref: String
+): List<MobileTodayNote> {
+    if (mode != MODE_SINGLE_COLLECTION) return notes
+    val pinned = notes.filter { it.calendarHref == pinnedHref }
+    return if (pinned.isEmpty()) notes.take(1) else pinned
+}
+
 /**
  * When `href` is an always-on collection, make sure today's daily note exists
  * in it (creating it if needed) and kick a background sync so it reaches the
@@ -95,11 +121,11 @@ private suspend fun ensureAlwaysOnNote(
     suffix: String,
     href: String
 ) {
-    if (href !in alwaysOnSet(context, suffix)) return
+    if (href.isEmpty() || href !in alwaysOnSet(context, suffix)) return
     try {
         app.api.getOrCreateDailyNote(todayDateStr(), href)
         triggerBackgroundSync(context, app.api)
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
         Log.w("CfaitWidget", "Failed to create today's note in $href", e)
         NotificationHelper.showWidgetErrorNotification(context)
     }
@@ -118,19 +144,20 @@ suspend fun updateAllTodayNoteWidgets(context: Context) {
                 state[RefreshTickKey] = maxOf(System.currentTimeMillis(), (state[RefreshTickKey] ?: 0L) + 1)
             }
             TodayNoteWidget().update(context, glanceId)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e("CfaitWidget", "Failed to update TodayNote widget $id", e)
         }
     }
 }
 
 /**
- * Home-screen widget showing today's daily note for one collection. The
- * header's ‹ › buttons cycle through the visible VJOURNAL-capable collections
- * (the name itself opens the note in the app); the checkbox on the right
- * marks the shown collection as always-on, so opening it creates today's
- * note when missing. The body previews the note and opens it in the app's
- * journal tab on tap.
+ * Home-screen widget showing today's daily note. In "all collections" mode
+ * the header shows one button per VJOURNAL-capable collection (like the
+ * journal tab in the app), falling back to a ‹ name › cycler when there is
+ * no room; in "single collection" mode the header is just the collection
+ * name. The body previews the note and opens it in the app's journal tab on
+ * tap. Collections marked always-on in the widget configuration get today's
+ * note created when opened from the widget.
  */
 class TodayNoteWidget : GlanceAppWidget() {
 
@@ -149,28 +176,34 @@ class TodayNoteWidget : GlanceAppWidget() {
         provideContent {
             val refreshTick = currentState<Preferences>()[RefreshTickKey] ?: 0L
 
+            val mode = prefs.getInt(TodayNoteWidgetConfigActivity.KEY_MODE + suffix, MODE_ALL_COLLECTIONS)
             val selectedHref = prefs.getString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
-            val alwaysOn = alwaysOnSet(context, suffix)
             val maxLines = prefs.getInt(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + suffix, 6)
             val bgColor = Color(prefs.getInt(TodayNoteWidgetConfigActivity.KEY_BG_COLOR + suffix, 0x80000000.toInt()))
 
             var notes by remember { mutableStateOf<List<MobileTodayNote>?>(null) }
             LaunchedEffect(refreshTick) {
-                notes = try {
-                    api.getTodayNotes(today)
-                } catch (e: Exception) {
-                    Log.w("CfaitWidget", "Failed to load today notes", e)
-                    null
+                // The API call takes the store lock; run it on an IO thread so
+                // a cold-start cache load can never block the widget thread.
+                notes = withContext(Dispatchers.IO) {
+                    try {
+                        api.getTodayNotes(today)
+                    } catch (e: Throwable) {
+                        Log.w("CfaitWidget", "Failed to load today notes", e)
+                        null
+                    }
                 }
             }
 
             val textColor = if (bgColor.luminance() > 0.5f) Color.Black else Color.White
-            val current = notes?.firstOrNull { it.calendarHref == selectedHref } ?: notes?.firstOrNull()
-            val effectiveHref = current?.calendarHref ?: selectedHref
-            val isAlwaysOn = effectiveHref in alwaysOn
-            val calColor = current?.calendarColor?.let { hex ->
-                try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Exception) { null }
-            } ?: Color.Gray
+            val shown = shownNotes(notes.orEmpty(), mode, selectedHref)
+            // Default to the first collection that already has today's entry
+            // (mirrors resolve_journal_href), else the first one.
+            val current = shown.firstOrNull { it.calendarHref == selectedHref }
+                ?: shown.firstOrNull { it.entryUid != null }
+                ?: shown.firstOrNull()
+            val effectiveHref = current?.calendarHref ?: ""
+            val currentColor = current?.let { calColor(it) } ?: Color.Gray
 
             val strLoading = context.getString(R.string.loading)
             val strNoNote = context.getString(R.string.widget_today_no_note)
@@ -184,96 +217,128 @@ class TodayNoteWidget : GlanceAppWidget() {
                         .background(bgColor)
                         .padding(12.dp)
                 ) {
-                    val notesList = notes
-                    if (notesList != null && notesList.isEmpty()) {
+                    if (notes != null && notes!!.isEmpty()) {
                         Text(
                             text = strNoJournalCal,
                             style = TextStyle(fontSize = 13.sp, color = ColorProvider(textColor))
                         )
                     } else {
-                        // Header: collection switcher on top, always-on toggle at the end.
-                        Row(
-                            modifier = GlanceModifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "‹",
-                                modifier = GlanceModifier.clickable(
-                                    actionRunCallback<SwitchTodayNoteCollectionCallback>(
-                                        actionParametersOf(TodayNoteDirKey to -1)
-                                    )
-                                ),
-                                style = TextStyle(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ColorProvider(textColor)
-                                )
-                            )
-                            Spacer(modifier = GlanceModifier.width(6.dp))
-                            Text(
-                                text = current?.calendarName ?: strLoading,
-                                modifier = GlanceModifier
-                                    .defaultWeight()
-                                    .clickable(
-                                        actionRunCallback<OpenTodayNoteCallback>(
-                                            actionParametersOf(TodayNoteHrefKey to effectiveHref)
-                                        )
-                                    ),
-                                maxLines = 1,
-                                style = TextStyle(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ColorProvider(calColor)
-                                )
-                            )
-                            Spacer(modifier = GlanceModifier.width(6.dp))
-                            Text(
-                                text = "›",
-                                modifier = GlanceModifier.clickable(
-                                    actionRunCallback<SwitchTodayNoteCollectionCallback>(
-                                        actionParametersOf(TodayNoteDirKey to 1)
-                                    )
-                                ),
-                                style = TextStyle(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ColorProvider(textColor)
-                                )
-                            )
-                            Spacer(modifier = GlanceModifier.width(8.dp))
-                            // Always-on checkbox, drawn like the task checkboxes
-                            // (glyphs would render as color emoji on many devices).
-                            Box(
-                                modifier = GlanceModifier
-                                    .size(16.dp)
-                                    .clickable(
-                                        actionRunCallback<ToggleTodayNoteAlwaysOnCallback>(
-                                            actionParametersOf(TodayNoteHrefKey to effectiveHref)
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
+                        // Header: collection switcher on top. Hidden entirely
+                        // in single-collection mode.
+                        if (shown.size <= 1) {
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isAlwaysOn) {
-                                    Image(
-                                        provider = ImageProvider(R.drawable.widget_box_rounded),
-                                        contentDescription = null,
-                                        modifier = GlanceModifier.fillMaxSize(),
-                                        colorFilter = ColorFilter.tint(ColorProvider(calColor)),
+                                Text(
+                                    text = current?.calendarName ?: strLoading,
+                                    modifier = GlanceModifier
+                                        .defaultWeight()
+                                        .clickable(
+                                            actionRunCallback<OpenTodayNoteCallback>(
+                                                actionParametersOf(TodayNoteHrefKey to effectiveHref)
+                                            )
+                                        ),
+                                    maxLines = 1,
+                                    style = TextStyle(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ColorProvider(currentColor)
                                     )
-                                    Image(
-                                        provider = ImageProvider(R.drawable.widget_check),
-                                        contentDescription = null,
-                                        modifier = GlanceModifier.size(12.dp),
-                                        colorFilter = ColorFilter.tint(ColorProvider(textColor)),
+                                )
+                            }
+                        } else if (shown.size <= MAX_HEADER_BUTTONS) {
+                            // One button per collection, like the journal tab
+                            // in the app: selected is filled, collections
+                            // without today's entry are dimmed.
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                shown.forEach { note ->
+                                    val isSelected = note.calendarHref == effectiveHref
+                                    val hasEntry = note.entryUid != null
+                                    val color = calColor(note).copy(
+                                        alpha = when {
+                                            isSelected -> 1f
+                                            hasEntry -> 0.8f
+                                            else -> 0.4f
+                                        }
                                     )
-                                } else {
-                                    Image(
-                                        provider = ImageProvider(R.drawable.widget_box_stroke),
-                                        contentDescription = null,
-                                        modifier = GlanceModifier.fillMaxSize(),
-                                        colorFilter = ColorFilter.tint(ColorProvider(calColor)),
-                                    )
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .defaultWeight()
+                                            .clickable(
+                                                actionRunCallback<SelectTodayNoteCollectionCallback>(
+                                                    actionParametersOf(TodayNoteHrefKey to note.calendarHref)
+                                                )
+                                            )
+                                            .background(if (isSelected) color.copy(alpha = 0.25f) else Color.Transparent)
+                                            .padding(4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = note.calendarName,
+                                            maxLines = 1,
+                                            style = TextStyle(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = ColorProvider(color)
+                                            )
+                                        )
+                                    }
                                 }
+                            }
+                        } else {
+                            // No room for all the buttons: a single cycler.
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "‹",
+                                    modifier = GlanceModifier.clickable(
+                                        actionRunCallback<SwitchTodayNoteCollectionCallback>(
+                                            actionParametersOf(TodayNoteDirKey to -1)
+                                        )
+                                    ),
+                                    style = TextStyle(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ColorProvider(textColor)
+                                    )
+                                )
+                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Text(
+                                    text = current?.calendarName ?: strLoading,
+                                    modifier = GlanceModifier
+                                        .defaultWeight()
+                                        .clickable(
+                                            actionRunCallback<OpenTodayNoteCallback>(
+                                                actionParametersOf(TodayNoteHrefKey to effectiveHref)
+                                            )
+                                        ),
+                                    maxLines = 1,
+                                    style = TextStyle(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ColorProvider(currentColor)
+                                    )
+                                )
+                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Text(
+                                    text = "›",
+                                    modifier = GlanceModifier.clickable(
+                                        actionRunCallback<SwitchTodayNoteCollectionCallback>(
+                                            actionParametersOf(TodayNoteDirKey to 1)
+                                        )
+                                    ),
+                                    style = TextStyle(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ColorProvider(textColor)
+                                    )
+                                )
                             }
                         }
 
@@ -304,18 +369,19 @@ class TodayNoteWidget : GlanceAppWidget() {
                                             )
                                         )
                                     }
-                                } else {
-                                    Text(
-                                        text = strNoNote,
-                                        style = TextStyle(
-                                            fontSize = 14.sp,
-                                            color = ColorProvider(textColor.copy(alpha = 0.7f))
-                                        )
-                                    )
                                 }
-                            } else {
+                            } else if (entry != null) {
+                                val isAlwaysOn = entry.calendarHref in alwaysOnSet(context, suffix)
                                 Text(
                                     text = if (isAlwaysOn) "$strNoNote — $strTapToCreate" else strNoNote,
+                                    style = TextStyle(
+                                        fontSize = 14.sp,
+                                        color = ColorProvider(textColor.copy(alpha = 0.7f))
+                                    )
+                                )
+                            } else {
+                                Text(
+                                    text = strLoading,
                                     style = TextStyle(
                                         fontSize = 14.sp,
                                         color = ColorProvider(textColor.copy(alpha = 0.7f))
@@ -334,6 +400,7 @@ class TodayNoteWidget : GlanceAppWidget() {
             val s = "_${glanceId.appWidgetId}"
             prefs(context)
                 .edit()
+                .remove(TodayNoteWidgetConfigActivity.KEY_MODE + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + s)
@@ -345,7 +412,58 @@ class TodayNoteWidget : GlanceAppWidget() {
     }
 }
 
-/** Cycle the widget's shown collection through the VJOURNAL-capable ones. */
+/** The collections shown by the widget instance that fired this action. */
+private suspend fun currentShownNotes(
+    context: Context,
+    app: CfaitApplication,
+    suffix: String
+): List<MobileTodayNote> {
+    val notes = withContext(Dispatchers.IO) {
+        try {
+            app.api.getTodayNotes(todayDateStr())
+        } catch (e: Throwable) {
+            Log.w("CfaitWidget", "Failed to load today notes", e)
+            emptyList()
+        }
+    }
+    val mode = prefs(context).getInt(TodayNoteWidgetConfigActivity.KEY_MODE + suffix, MODE_ALL_COLLECTIONS)
+    val pinned = prefs(context).getString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
+    return shownNotes(notes, mode, pinned)
+}
+
+private suspend fun selectCollection(
+    context: Context,
+    app: CfaitApplication,
+    glanceId: GlanceId,
+    suffix: String,
+    href: String
+) {
+    prefs(context).edit()
+        .putString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, href)
+        .apply()
+    // Opening an always-on collection creates today's note in it.
+    ensureAlwaysOnNote(context, app, suffix, href)
+    updateAppWidgetState(context, glanceId) { state ->
+        state[RefreshTickKey] = System.currentTimeMillis()
+    }
+    updateAllTodayNoteWidgets(context)
+}
+
+/** Show a specific collection (tapped its button in the widget header). */
+class SelectTodayNoteCollectionCallback : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters
+    ) {
+        val href = parameters[TodayNoteHrefKey] ?: return
+        val app = context.applicationContext as CfaitApplication
+        app.dataLoaded.await()
+        selectCollection(context, app, glanceId, suffixOf(glanceId), href)
+    }
+}
+
+/** Cycle the shown collection (‹ › arrows when the buttons don't fit). */
 class SwitchTodayNoteCollectionCallback : ActionCallback {
     override suspend fun onAction(
         context: Context,
@@ -356,53 +474,15 @@ class SwitchTodayNoteCollectionCallback : ActionCallback {
         val app = context.applicationContext as CfaitApplication
         app.dataLoaded.await()
         val suffix = suffixOf(glanceId)
-        val today = todayDateStr()
-        val notes = try {
-            app.api.getTodayNotes(today)
-        } catch (e: Exception) {
-            Log.w("CfaitWidget", "Failed to load today notes for switch", e)
-            return
-        }
-        if (notes.isEmpty()) return
+        val shown = currentShownNotes(context, app, suffix)
+        if (shown.isEmpty()) return
 
         val current = prefs(context).getString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
-        val idx = notes.indexOfFirst { it.calendarHref == current }
+        val idx = shown.indexOfFirst { it.calendarHref == current }
         val base = if (idx >= 0) idx else if (dir >= 0) -1 else 0
-        val next = notes[(base + dir).mod(notes.size)]
+        val next = shown[(base + dir).mod(shown.size)]
 
-        prefs(context).edit()
-            .putString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, next.calendarHref)
-            .apply()
-
-        // Opening an always-on collection creates today's note in it.
-        ensureAlwaysOnNote(context, app, suffix, next.calendarHref)
-
-        updateAppWidgetState(context, glanceId) { state ->
-            state[RefreshTickKey] = System.currentTimeMillis()
-        }
-        updateAllTodayNoteWidgets(context)
-    }
-}
-
-/** Toggle whether the given collection is always-on for this widget. */
-class ToggleTodayNoteAlwaysOnCallback : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        val href = parameters[TodayNoteHrefKey] ?: return
-        val suffix = suffixOf(glanceId)
-        val current = alwaysOnSet(context, suffix)
-        val updated = if (href in current) current - href else current + href
-        prefs(context).edit()
-            .putStringSet(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + suffix, updated)
-            .apply()
-
-        updateAppWidgetState(context, glanceId) { state ->
-            state[RefreshTickKey] = System.currentTimeMillis()
-        }
-        updateAllTodayNoteWidgets(context)
+        selectCollection(context, app, glanceId, suffix, next.calendarHref)
     }
 }
 
@@ -417,6 +497,7 @@ class OpenTodayNoteCallback : ActionCallback {
         parameters: ActionParameters
     ) {
         val href = parameters[TodayNoteHrefKey] ?: return
+        if (href.isEmpty()) return
         val app = context.applicationContext as CfaitApplication
         app.dataLoaded.await()
         ensureAlwaysOnNote(context, app, suffixOf(glanceId), href)
