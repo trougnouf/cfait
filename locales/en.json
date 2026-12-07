@@ -1026,7 +1026,7 @@
     "unsynced_and_more": "... and %{count} more",
     "unsynced_last_error": "Last error: %{error} (attempt %{attempts})",
     "username": "Username:",
-    "waiting_for_keyring": "Waiting for tasks (check for OS keyring/wallet unlock prompt if this persists)...",
+    "waiting_for_keyring": "Waiting for keyring (check for OS keyring/wallet unlock prompt if this persists)...",
     "welcome_title": "Welcome",
     "yank_cleared": "Yank cleared.",
     "yank_copy_id": "Yank (copy details/link)",
