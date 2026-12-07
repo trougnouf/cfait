@@ -1141,8 +1141,6 @@
     "widget_no_tasks": "No tasks",
     "widget_label_today_note": "Today's note",
     "widget_today_no_note": "No note yet",
-    "widget_today_tap_to_create": "tap to create",
-    "widget_always_on": "Always create today's note in",
     "widget_show_in_widget": "Show a button in the widget for",
     "widget_also_show_entries": "Also show collections that already have today's note",
     "widget_max_lines": "Max lines",

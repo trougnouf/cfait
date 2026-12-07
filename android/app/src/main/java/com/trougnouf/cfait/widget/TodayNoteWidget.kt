@@ -52,8 +52,6 @@ import com.trougnouf.cfait.MainActivity
 import com.trougnouf.cfait.R
 import com.trougnouf.cfait.core.MobileTodayNote
 import com.trougnouf.cfait.ui.parseHexColor
-import com.trougnouf.cfait.ui.triggerBackgroundSync
-import com.trougnouf.cfait.util.NotificationHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,27 +105,7 @@ internal fun shownNotes(
     return if (shown.isEmpty()) notes else shown
 }
 
-/**
- * When `href` is an always-on collection, make sure today's daily note exists
- * in it (creating it if needed) and kick a background sync so it reaches the
- * server. This is what makes an always-on collection get a fresh daily note
- * when opened from the widget.
- */
-private suspend fun ensureAlwaysOnNote(
-    context: Context,
-    app: CfaitApplication,
-    suffix: String,
-    href: String
-) {
-    if (href.isEmpty() || href !in stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON, suffix)) return
-    try {
-        app.api.getOrCreateDailyNote(todayDateStr(), href)
-        triggerBackgroundSync(context, app.api)
-    } catch (e: Throwable) {
-        Log.w("CfaitWidget", "Failed to create today's note in $href", e)
-        NotificationHelper.showWidgetErrorNotification(context)
-    }
-}
+
 
 suspend fun updateAllTodayNoteWidgets(context: Context) {
     val manager = androidx.glance.appwidget.GlanceAppWidgetManager(context)
@@ -154,9 +132,8 @@ suspend fun updateAllTodayNoteWidgets(context: Context) {
  * with today's note when enabled there), like the journal tab in the app —
  * falling back to a ‹ name › cycler when there is no room, and to a plain
  * name when only one collection is shown. The body previews the note and
- * opens it in the app's journal tab on tap. Collections marked always-on in
- * the widget configuration get today's note created when opened from the
- * widget.
+ * opens it in the app's journal tab on tap — creating today's note first
+ * when it doesn't exist yet.
  */
 class TodayNoteWidget : GlanceAppWidget() {
 
@@ -207,7 +184,6 @@ class TodayNoteWidget : GlanceAppWidget() {
 
             val strLoading = context.getString(R.string.loading)
             val strNoNote = context.getString(R.string.widget_today_no_note)
-            val strTapToCreate = context.getString(R.string.widget_today_tap_to_create)
             val strNoJournalCal = context.getString(R.string.journal_no_remote_vjournal)
 
             GlanceTheme(colors = WidgetColorScheme) {
@@ -386,9 +362,8 @@ class TodayNoteWidget : GlanceAppWidget() {
                                     }
                                 }
                             } else if (entry != null) {
-                                val isAlwaysOn = entry.calendarHref in stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON, suffix)
                                 Text(
-                                    text = if (isAlwaysOn) "$strNoNote — $strTapToCreate" else strNoNote,
+                                    text = strNoNote,
                                     style = TextStyle(
                                         fontSize = 14.sp,
                                         color = ColorProvider(textColor.copy(alpha = 0.7f))
@@ -418,7 +393,8 @@ class TodayNoteWidget : GlanceAppWidget() {
                 .remove(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_SHOWN + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_SHOW_ENTRIES + s)
-                .remove(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + s)
+                // Legacy key from the old always-on list.
+                .remove("today_note_always_on" + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_BG_COLOR + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_BG_COLOR_INDEX + s)
@@ -449,7 +425,6 @@ private suspend fun currentShownNotes(
 
 private suspend fun selectCollection(
     context: Context,
-    app: CfaitApplication,
     glanceId: GlanceId,
     suffix: String,
     href: String
@@ -457,8 +432,6 @@ private suspend fun selectCollection(
     prefs(context).edit()
         .putString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, href)
         .apply()
-    // Opening an always-on collection creates today's note in it.
-    ensureAlwaysOnNote(context, app, suffix, href)
     updateAppWidgetState(context, glanceId) { state ->
         state[RefreshTickKey] = System.currentTimeMillis()
     }
@@ -475,7 +448,7 @@ class SelectTodayNoteCollectionCallback : ActionCallback {
         val href = parameters[TodayNoteHrefKey] ?: return
         val app = context.applicationContext as CfaitApplication
         app.dataLoaded.await()
-        selectCollection(context, app, glanceId, suffixOf(glanceId), href)
+        selectCollection(context, glanceId, suffixOf(glanceId), href)
     }
 }
 
@@ -498,13 +471,13 @@ class SwitchTodayNoteCollectionCallback : ActionCallback {
         val base = if (idx >= 0) idx else if (dir >= 0) -1 else 0
         val next = shown[(base + dir).mod(shown.size)]
 
-        selectCollection(context, app, glanceId, suffix, next.calendarHref)
+        selectCollection(context, glanceId, suffix, next.calendarHref)
     }
 }
 
 /**
- * Open the app's journal tab at today for the given collection. When the
- * collection is always-on, today's daily note is created first if missing.
+ * Open the app's journal tab at today for the given collection, creating
+ * today's daily note first if it doesn't exist yet.
  */
 class OpenTodayNoteCallback : ActionCallback {
     override suspend fun onAction(
@@ -514,9 +487,6 @@ class OpenTodayNoteCallback : ActionCallback {
     ) {
         val href = parameters[TodayNoteHrefKey] ?: return
         if (href.isEmpty()) return
-        val app = context.applicationContext as CfaitApplication
-        app.dataLoaded.await()
-        ensureAlwaysOnNote(context, app, suffixOf(glanceId), href)
 
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

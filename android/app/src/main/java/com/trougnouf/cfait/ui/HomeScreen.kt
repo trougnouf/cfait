@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import com.trougnouf.cfait.R
 import com.trougnouf.cfait.core.*
 import com.trougnouf.cfait.ui.StableTaskSummary
+import com.trougnouf.cfait.widget.updateAllTodayNoteWidgets
 import androidx.core.content.ContextCompat
 import com.trougnouf.cfait.util.showToast
 import kotlinx.coroutines.CancellationException
@@ -2943,6 +2944,10 @@ fun HomeScreen(
                                     onTaskClick = onTaskClick,
                                     onDataChanged = {
                                         updateTaskList()
+                                        // Refresh the today-note home-screen widget after
+                                        // a journal save (the editor debounces saves by
+                                        // 1s, so this is not per keystroke).
+                                        scope.launch { updateAllTodayNoteWidgets(context) }
                                         triggerBackgroundSync(context, api)
                                     },
                                     onToggleCollapse = onToggleCollapse

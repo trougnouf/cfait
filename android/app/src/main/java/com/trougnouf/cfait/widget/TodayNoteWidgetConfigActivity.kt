@@ -68,9 +68,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Configuration activity shown when the user places the today-note widget.
  * Each collection can be checked as always-shown (it gets a button in the
  * widget header); a switch additionally shows collections that already have
- * a note today. Collections can also be marked always-on, so opening them
- * from the widget creates today's daily note. Also sets the preview length
- * and background.
+ * a note today. Also sets the preview length and background.
  */
 class TodayNoteWidgetConfigActivity : ComponentActivity() {
 
@@ -122,11 +120,6 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
             }
             var showEntries by remember {
                 mutableStateOf(prefs.getBoolean(KEY_SHOW_ENTRIES + s, true))
-            }
-            var alwaysOn by remember {
-                mutableStateOf(
-                    prefs.getStringSet(KEY_ALWAYS_ON + s, emptySet())?.toSet() ?: emptySet()
-                )
             }
             val maxLinesState = remember {
                 TextFieldState(prefs.getInt(KEY_MAX_LINES + s, 6).toString())
@@ -198,33 +191,6 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Text(stringResource(R.string.widget_always_on), style = MaterialTheme.typography.labelLarge)
-                        notes.orEmpty().forEach { note ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = note.calendarHref in alwaysOn,
-                                    onCheckedChange = { checked ->
-                                        alwaysOn = if (checked) alwaysOn + note.calendarHref else alwaysOn - note.calendarHref
-                                    }
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .background(
-                                            note.calendarColor?.let { parseHexColor(it) } ?: Color.Gray,
-                                            CircleShape
-                                        )
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(note.calendarName)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -289,7 +255,6 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
                                 prefs.edit()
                                     .putStringSet(KEY_SHOWN + s, shown)
                                     .putBoolean(KEY_SHOW_ENTRIES + s, showEntries)
-                                    .putStringSet(KEY_ALWAYS_ON + s, alwaysOn)
                                     .putInt(KEY_MAX_LINES + s, max)
                                     .putInt(KEY_BG_COLOR + s, bgColorArgb)
                                     .putInt(KEY_BG_COLOR_INDEX + s, bgColorIndex)
@@ -334,7 +299,6 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
         const val KEY_CALENDAR_HREF = "today_note_cal_href"
         const val KEY_SHOWN = "today_note_shown"
         const val KEY_SHOW_ENTRIES = "today_note_show_entries"
-        const val KEY_ALWAYS_ON = "today_note_always_on"
         const val KEY_MAX_LINES = "today_note_max_lines"
         const val KEY_BG_COLOR = "today_note_bg_color"
         const val KEY_BG_COLOR_INDEX = "today_note_bg_color_index"
