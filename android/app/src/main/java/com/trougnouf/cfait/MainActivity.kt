@@ -3,11 +3,13 @@
 package com.trougnouf.cfait
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,7 +18,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateMapOf
@@ -29,6 +30,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
@@ -92,6 +94,25 @@ import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// The app's own Configuration.uiMode is the primary signal, but some ROMs
+// (e.g. /e/OS, certain Samsung builds) don't propagate the night qualifier to
+// every app's configuration when dark mode is toggled, which left the "auto"
+// theme stuck on light. Fall back to the system-wide configuration and the raw
+// UiModeManager night-mode setting.
+private fun isSystemInDarkMode(context: Context, configuration: Configuration): Boolean {
+    val nightMask = Configuration.UI_MODE_NIGHT_MASK
+    if (configuration.uiMode and nightMask == Configuration.UI_MODE_NIGHT_YES) return true
+    val systemNight = Resources.getSystem().configuration.uiMode and nightMask
+    if (systemNight == Configuration.UI_MODE_NIGHT_YES) return true
+    if (configuration.uiMode and nightMask == Configuration.UI_MODE_NIGHT_NO &&
+        systemNight == Configuration.UI_MODE_NIGHT_NO
+    ) {
+        val uiModeManager = context.getSystemService(UiModeManager::class.java)
+        return uiModeManager?.nightMode == UiModeManager.MODE_NIGHT_YES
+    }
+    return false
+}
+
 class MainActivity : ComponentActivity() {
     // Tracks the intent driving the UI so onNewIntent can update the
     // composition in place instead of recreating the whole activity.
@@ -148,7 +169,27 @@ class MainActivity : ComponentActivity() {
 
             // Determine the color scheme based on preference and system state
             val context = LocalContext.current
-            val systemInDark = isSystemInDarkTheme()
+            val configuration = LocalConfiguration.current
+            // Re-check the system night mode on any configuration change, even
+            // when the activity itself is not recreated.
+            var configTick by remember { mutableLongStateOf(0L) }
+            DisposableEffect(Unit) {
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        configTick = System.currentTimeMillis()
+                    }
+                }
+                val filter = IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    context.registerReceiver(receiver, filter)
+                }
+                onDispose { context.unregisterReceiver(receiver) }
+            }
+            val systemInDark = remember(configuration.uiMode, configTick) {
+                isSystemInDarkMode(context, configuration)
+            }
             val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
             val colorScheme: ColorScheme = remember(currentTheme, systemInDark) {
