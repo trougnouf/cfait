@@ -956,29 +956,36 @@ impl CfaitMobile {
 
     /// All visible, VJOURNAL-capable collections with their daily note for
     /// `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-    /// today-note home-screen widget. Sorted in the normal collection order
-    /// (the configured `collection_order`, then name).
+    /// today-note home-screen widget. Returned in exactly the order
+    /// `get_calendars` produces, i.e. the order the app shows everywhere
+    /// (configured `collection_order` / size sorting applies).
     pub fn get_today_notes(&self, date_str: String) -> Vec<MobileTodayNote> {
         let date = chrono::NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
             .unwrap_or_else(|_| chrono::Local::now().date_naive());
-        let config = Config::load(self.ctx.as_ref()).unwrap_or_default();
-        let cals = load_all_calendar_entries(self.ctx.as_ref());
+        // VJOURNAL capability per href, from the on-disk calendar entries.
+        let supports: HashMap<String, bool> = load_all_calendar_entries(self.ctx.as_ref())
+            .iter()
+            .map(|c| {
+                (
+                    c.href.clone(),
+                    c.href.starts_with("local://") || c.supports_vjournal.unwrap_or(false),
+                )
+            })
+            .collect();
+        // get_calendars() takes and releases the store lock itself, so call
+        // it before locking for the journal entries below.
+        let ordered = self.get_calendars();
         let store = self.controller.store.blocking_lock();
         let mut out: Vec<MobileTodayNote> = Vec::new();
-        for c in &cals {
-            let supports = if c.href.starts_with("local://") {
-                true
-            } else {
-                c.supports_vjournal.unwrap_or(false)
-            };
-            if !supports
-                || config.hidden_calendars.contains(&c.href)
-                || config.disabled_calendars.contains(&c.href)
-                || crate::storage::is_system_calendar(&c.href)
+        for mc in ordered {
+            if mc.is_disabled
+                || !mc.is_visible
+                || crate::storage::is_system_calendar(&mc.href)
+                || !supports.get(&mc.href).copied().unwrap_or(false)
             {
                 continue;
             }
-            let (entry_uid, preview) = match store.get_journal_entry(&c.href, date) {
+            let (entry_uid, preview) = match store.get_journal_entry(&mc.href, date) {
                 Some(t) => (
                     Some(t.uid.clone()),
                     crate::model::extractor::description_prose(&t.description)
@@ -989,23 +996,13 @@ impl CfaitMobile {
                 None => (None, String::new()),
             };
             out.push(MobileTodayNote {
-                calendar_href: c.href.clone(),
-                calendar_name: c.name.clone(),
-                calendar_color: c.color.clone(),
+                calendar_href: mc.href,
+                calendar_name: mc.name,
+                calendar_color: mc.color,
                 entry_uid,
                 preview,
             });
         }
-        let order = &config.collection_order;
-        out.sort_by(|a, b| {
-            crate::model::compare_calendars(
-                &a.calendar_href,
-                &a.calendar_name,
-                &b.calendar_href,
-                &b.calendar_name,
-                order,
-            )
-        });
         out
     }
 

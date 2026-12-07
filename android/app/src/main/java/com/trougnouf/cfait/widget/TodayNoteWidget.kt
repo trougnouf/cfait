@@ -40,6 +40,7 @@ import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
@@ -50,6 +51,7 @@ import com.trougnouf.cfait.CfaitApplication
 import com.trougnouf.cfait.MainActivity
 import com.trougnouf.cfait.R
 import com.trougnouf.cfait.core.MobileTodayNote
+import com.trougnouf.cfait.ui.parseHexColor
 import com.trougnouf.cfait.ui.triggerBackgroundSync
 import com.trougnouf.cfait.util.NotificationHelper
 import java.text.SimpleDateFormat
@@ -64,10 +66,6 @@ internal val TodayNoteHrefKey = ActionParameters.Key<String>("today_note_href")
 
 /** Action parameter key carrying the cycle direction (+1/-1) for the collection switcher. */
 internal val TodayNoteDirKey = ActionParameters.Key<Int>("today_note_dir")
-
-/** Widget modes: show all capable collections, or a single pinned one. */
-internal const val MODE_ALL_COLLECTIONS = 0
-internal const val MODE_SINGLE_COLLECTION = 1
 
 /**
  * How many collection buttons fit side by side in the widget header before
@@ -86,27 +84,27 @@ private fun prefs(context: Context) = context.getSharedPreferences(
 private fun suffixOf(glanceId: GlanceId): String =
     if (glanceId is AppWidgetId) "_${glanceId.appWidgetId}" else ""
 
-private fun alwaysOnSet(context: Context, suffix: String): Set<String> =
-    prefs(context).getStringSet(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + suffix, emptySet())
-        ?.toSet() ?: emptySet()
+private fun stringSetPref(context: Context, key: String, suffix: String): Set<String> =
+    prefs(context).getStringSet(key + suffix, emptySet())?.toSet() ?: emptySet()
 
 private fun calColor(note: MobileTodayNote): Color =
-    note.calendarColor?.let { hex ->
-        try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Exception) { null }
-    } ?: Color.Gray
+    note.calendarColor?.let { parseHexColor(it) } ?: Color.Gray
 
 /**
- * The collections this widget instance shows: the pinned one in single
- * collection mode, all capable ones otherwise.
+ * The collections this widget instance shows buttons for: the ones checked
+ * as always-shown in the configuration, plus — when enabled there — the
+ * ones that already have a note for the date. Falls back to all capable
+ * collections when the result would be empty.
  */
 internal fun shownNotes(
     notes: List<MobileTodayNote>,
-    mode: Int,
-    pinnedHref: String
+    alwaysShown: Set<String>,
+    showEntries: Boolean
 ): List<MobileTodayNote> {
-    if (mode != MODE_SINGLE_COLLECTION) return notes
-    val pinned = notes.filter { it.calendarHref == pinnedHref }
-    return if (pinned.isEmpty()) notes.take(1) else pinned
+    val shown = notes.filter {
+        it.calendarHref in alwaysShown || (showEntries && it.entryUid != null)
+    }
+    return if (shown.isEmpty()) notes else shown
 }
 
 /**
@@ -121,7 +119,7 @@ private suspend fun ensureAlwaysOnNote(
     suffix: String,
     href: String
 ) {
-    if (href.isEmpty() || href !in alwaysOnSet(context, suffix)) return
+    if (href.isEmpty() || href !in stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON, suffix)) return
     try {
         app.api.getOrCreateDailyNote(todayDateStr(), href)
         triggerBackgroundSync(context, app.api)
@@ -151,13 +149,14 @@ suspend fun updateAllTodayNoteWidgets(context: Context) {
 }
 
 /**
- * Home-screen widget showing today's daily note. In "all collections" mode
- * the header shows one button per VJOURNAL-capable collection (like the
- * journal tab in the app), falling back to a ‹ name › cycler when there is
- * no room; in "single collection" mode the header is just the collection
- * name. The body previews the note and opens it in the app's journal tab on
- * tap. Collections marked always-on in the widget configuration get today's
- * note created when opened from the widget.
+ * Home-screen widget showing today's daily note. The header shows one button
+ * per shown collection (the ones checked in the configuration, plus those
+ * with today's note when enabled there), like the journal tab in the app —
+ * falling back to a ‹ name › cycler when there is no room, and to a plain
+ * name when only one collection is shown. The body previews the note and
+ * opens it in the app's journal tab on tap. Collections marked always-on in
+ * the widget configuration get today's note created when opened from the
+ * widget.
  */
 class TodayNoteWidget : GlanceAppWidget() {
 
@@ -176,8 +175,9 @@ class TodayNoteWidget : GlanceAppWidget() {
         provideContent {
             val refreshTick = currentState<Preferences>()[RefreshTickKey] ?: 0L
 
-            val mode = prefs.getInt(TodayNoteWidgetConfigActivity.KEY_MODE + suffix, MODE_ALL_COLLECTIONS)
             val selectedHref = prefs.getString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
+            val alwaysShown = stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_SHOWN, suffix)
+            val showEntries = prefs.getBoolean(TodayNoteWidgetConfigActivity.KEY_SHOW_ENTRIES + suffix, true)
             val maxLines = prefs.getInt(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + suffix, 6)
             val bgColor = Color(prefs.getInt(TodayNoteWidgetConfigActivity.KEY_BG_COLOR + suffix, 0x80000000.toInt()))
 
@@ -196,9 +196,9 @@ class TodayNoteWidget : GlanceAppWidget() {
             }
 
             val textColor = if (bgColor.luminance() > 0.5f) Color.Black else Color.White
-            val shown = shownNotes(notes.orEmpty(), mode, selectedHref)
-            // Default to the first collection that already has today's entry
-            // (mirrors resolve_journal_href), else the first one.
+            val shown = shownNotes(notes.orEmpty(), alwaysShown, showEntries)
+            // Default to the first shown collection that already has today's
+            // entry (mirrors resolve_journal_href), else the first one.
             val current = shown.firstOrNull { it.calendarHref == selectedHref }
                 ?: shown.firstOrNull { it.entryUid != null }
                 ?: shown.firstOrNull()
@@ -223,8 +223,9 @@ class TodayNoteWidget : GlanceAppWidget() {
                             style = TextStyle(fontSize = 13.sp, color = ColorProvider(textColor))
                         )
                     } else {
-                        // Header: collection switcher on top. Hidden entirely
-                        // in single-collection mode.
+                        // Header: one button per shown collection, a ‹ name ›
+                        // cycler when they don't fit, a plain name when only
+                        // one is shown.
                         if (shown.size <= 1) {
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
@@ -248,9 +249,8 @@ class TodayNoteWidget : GlanceAppWidget() {
                                 )
                             }
                         } else if (shown.size <= MAX_HEADER_BUTTONS) {
-                            // One button per collection, like the journal tab
-                            // in the app: selected is filled, collections
-                            // without today's entry are dimmed.
+                            // Selected button is filled, collections without
+                            // today's entry are dimmed (like the journal tab).
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -274,7 +274,7 @@ class TodayNoteWidget : GlanceAppWidget() {
                                                 )
                                             )
                                             .background(if (isSelected) color.copy(alpha = 0.25f) else Color.Transparent)
-                                            .padding(4.dp),
+                                            .padding(6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -290,27 +290,36 @@ class TodayNoteWidget : GlanceAppWidget() {
                                 }
                             }
                         } else {
-                            // No room for all the buttons: a single cycler.
+                            // No room for all the buttons: a single cycler with
+                            // generously sized touch targets. A dot marks that
+                            // the shown collection already has today's note.
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "‹",
-                                    modifier = GlanceModifier.clickable(
-                                        actionRunCallback<SwitchTodayNoteCollectionCallback>(
-                                            actionParametersOf(TodayNoteDirKey to -1)
+                                Box(
+                                    modifier = GlanceModifier
+                                        .padding(8.dp)
+                                        .clickable(
+                                            actionRunCallback<SwitchTodayNoteCollectionCallback>(
+                                                actionParametersOf(TodayNoteDirKey to -1)
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "‹",
+                                        style = TextStyle(
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ColorProvider(textColor)
                                         )
-                                    ),
-                                    style = TextStyle(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ColorProvider(textColor)
                                     )
-                                )
-                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                }
+                                Spacer(modifier = GlanceModifier.width(4.dp))
                                 Text(
-                                    text = current?.calendarName ?: strLoading,
+                                    text = (if (current?.entryUid != null) "● " else "") +
+                                        (current?.calendarName ?: strLoading),
                                     modifier = GlanceModifier
                                         .defaultWeight()
                                         .clickable(
@@ -325,20 +334,26 @@ class TodayNoteWidget : GlanceAppWidget() {
                                         color = ColorProvider(currentColor)
                                     )
                                 )
-                                Spacer(modifier = GlanceModifier.width(6.dp))
-                                Text(
-                                    text = "›",
-                                    modifier = GlanceModifier.clickable(
-                                        actionRunCallback<SwitchTodayNoteCollectionCallback>(
-                                            actionParametersOf(TodayNoteDirKey to 1)
+                                Spacer(modifier = GlanceModifier.width(4.dp))
+                                Box(
+                                    modifier = GlanceModifier
+                                        .padding(8.dp)
+                                        .clickable(
+                                            actionRunCallback<SwitchTodayNoteCollectionCallback>(
+                                                actionParametersOf(TodayNoteDirKey to 1)
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "›",
+                                        style = TextStyle(
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ColorProvider(textColor)
                                         )
-                                    ),
-                                    style = TextStyle(
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ColorProvider(textColor)
                                     )
-                                )
+                                }
                             }
                         }
 
@@ -371,7 +386,7 @@ class TodayNoteWidget : GlanceAppWidget() {
                                     }
                                 }
                             } else if (entry != null) {
-                                val isAlwaysOn = entry.calendarHref in alwaysOnSet(context, suffix)
+                                val isAlwaysOn = entry.calendarHref in stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON, suffix)
                                 Text(
                                     text = if (isAlwaysOn) "$strNoNote — $strTapToCreate" else strNoNote,
                                     style = TextStyle(
@@ -400,8 +415,9 @@ class TodayNoteWidget : GlanceAppWidget() {
             val s = "_${glanceId.appWidgetId}"
             prefs(context)
                 .edit()
-                .remove(TodayNoteWidgetConfigActivity.KEY_MODE + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + s)
+                .remove(TodayNoteWidgetConfigActivity.KEY_SHOWN + s)
+                .remove(TodayNoteWidgetConfigActivity.KEY_SHOW_ENTRIES + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_ALWAYS_ON + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + s)
                 .remove(TodayNoteWidgetConfigActivity.KEY_BG_COLOR + s)
@@ -426,9 +442,9 @@ private suspend fun currentShownNotes(
             emptyList()
         }
     }
-    val mode = prefs(context).getInt(TodayNoteWidgetConfigActivity.KEY_MODE + suffix, MODE_ALL_COLLECTIONS)
-    val pinned = prefs(context).getString(TodayNoteWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
-    return shownNotes(notes, mode, pinned)
+    val alwaysShown = stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_SHOWN, suffix)
+    val showEntries = prefs(context).getBoolean(TodayNoteWidgetConfigActivity.KEY_SHOW_ENTRIES + suffix, true)
+    return shownNotes(notes, alwaysShown, showEntries)
 }
 
 private suspend fun selectCollection(

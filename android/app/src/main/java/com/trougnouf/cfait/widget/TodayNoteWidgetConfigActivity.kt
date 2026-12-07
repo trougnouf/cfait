@@ -11,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +32,8 @@ import androidx.compose.foundation.text.input.byValue
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -61,6 +58,7 @@ import androidx.lifecycle.lifecycleScope
 import com.trougnouf.cfait.CfaitApplication
 import com.trougnouf.cfait.R
 import com.trougnouf.cfait.core.MobileTodayNote
+import com.trougnouf.cfait.ui.parseHexColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,10 +66,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Configuration activity shown when the user places the today-note widget.
- * Two modes: "all collections" (the widget header shows a button per
- * collection, and each can be marked always-on) or "single collection" (the
- * widget is pinned to one collection, with an optional always-on switch).
- * Also sets the preview length and background.
+ * Each collection can be checked as always-shown (it gets a button in the
+ * widget header); a switch additionally shows collections that already have
+ * a note today. Collections can also be marked always-on, so opening them
+ * from the widget creates today's daily note. Also sets the preview length
+ * and background.
  */
 class TodayNoteWidgetConfigActivity : ComponentActivity() {
 
@@ -101,9 +100,9 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
         val s = "_$appWidgetId"
 
         setContent {
-            // VJOURNAL-capable collections in the normal collection order,
-            // loaded off the main thread: the call takes the store lock,
-            // which the background cache load may be holding.
+            // VJOURNAL-capable collections in the same order the app shows
+            // them, loaded off the main thread: the call takes the store
+            // lock, which the background cache load may be holding.
             var notes by remember { mutableStateOf<List<MobileTodayNote>?>(null) }
             LaunchedEffect(Unit) {
                 withTimeoutOrNull(10_000) { app.dataLoaded.await() }
@@ -116,14 +115,14 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
                     }
                 }
             }
-            var mode by remember {
-                mutableStateOf(prefs.getInt(KEY_MODE + s, MODE_ALL_COLLECTIONS))
+            var shown by remember {
+                mutableStateOf(
+                    prefs.getStringSet(KEY_SHOWN + s, emptySet())?.toSet() ?: emptySet()
+                )
             }
-            var selectedCalHref by remember {
-                mutableStateOf(prefs.getString(KEY_CALENDAR_HREF + s, "") ?: "")
+            var showEntries by remember {
+                mutableStateOf(prefs.getBoolean(KEY_SHOW_ENTRIES + s, true))
             }
-            // In single mode, default the pinned collection to the first one.
-            val singleHref = selectedCalHref.ifEmpty { notes?.firstOrNull()?.calendarHref ?: "" }
             var alwaysOn by remember {
                 mutableStateOf(
                     prefs.getStringSet(KEY_ALWAYS_ON + s, emptySet())?.toSet() ?: emptySet()
@@ -160,80 +159,67 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Text(stringResource(R.string.widget_mode), style = MaterialTheme.typography.labelLarge)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = mode == MODE_ALL_COLLECTIONS,
-                                onClick = { mode = MODE_ALL_COLLECTIONS }
-                            )
-                            Text(stringResource(R.string.widget_mode_all))
+                        Text(stringResource(R.string.widget_show_in_widget), style = MaterialTheme.typography.labelLarge)
+                        notes.orEmpty().forEach { note ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = note.calendarHref in shown,
+                                    onCheckedChange = { checked ->
+                                        shown = if (checked) shown + note.calendarHref else shown - note.calendarHref
+                                    }
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .background(
+                                            note.calendarColor?.let { parseHexColor(it) } ?: Color.Gray,
+                                            CircleShape
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(note.calendarName)
+                            }
                         }
+
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(
-                                selected = mode == MODE_SINGLE_COLLECTION,
-                                onClick = { mode = MODE_SINGLE_COLLECTION }
+                            Text(stringResource(R.string.widget_also_show_entries))
+                            Switch(
+                                checked = showEntries,
+                                onCheckedChange = { showEntries = it }
                             )
-                            Text(stringResource(R.string.widget_mode_single))
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        if (mode == MODE_SINGLE_COLLECTION) {
-                            // One pinned collection + an always-on switch for it.
-                            Text(stringResource(R.string.widget_collection), style = MaterialTheme.typography.labelLarge)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                notes.orEmpty().forEach { note ->
-                                    FilterChip(
-                                        selected = note.calendarHref == selectedCalHref,
-                                        onClick = { selectedCalHref = note.calendarHref },
-                                        label = { Text(note.calendarName) }
-                                    )
-                                }
-                            }
+                        Text(stringResource(R.string.widget_always_on), style = MaterialTheme.typography.labelLarge)
+                        notes.orEmpty().forEach { note ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(stringResource(R.string.widget_always_create))
-                                Switch(
-                                    checked = selectedCalHref in alwaysOn,
+                                Checkbox(
+                                    checked = note.calendarHref in alwaysOn,
                                     onCheckedChange = { checked ->
-                                        alwaysOn = if (checked) {
-                                            alwaysOn + selectedCalHref
-                                        } else {
-                                            alwaysOn - selectedCalHref
-                                        }
+                                        alwaysOn = if (checked) alwaysOn + note.calendarHref else alwaysOn - note.calendarHref
                                     }
                                 )
-                            }
-                        } else {
-                            // Always-on checkboxes, one per collection.
-                            Text(stringResource(R.string.widget_always_on), style = MaterialTheme.typography.labelLarge)
-                            notes.orEmpty().forEach { note ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = note.calendarHref in alwaysOn,
-                                        onCheckedChange = { checked ->
-                                            alwaysOn = if (checked) {
-                                                alwaysOn + note.calendarHref
-                                            } else {
-                                                alwaysOn - note.calendarHref
-                                            }
-                                        }
-                                    )
-                                    Text(note.calendarName)
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .background(
+                                            note.calendarColor?.let { parseHexColor(it) } ?: Color.Gray,
+                                            CircleShape
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(note.calendarName)
                             }
                         }
 
@@ -301,11 +287,8 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
                                 val bgColor = bgColors.getOrElse(bgColorIndex) { bgColors.first() }.first
                                 val bgColorArgb = (bgColor.copy(alpha = bgOpacity)).toArgb()
                                 prefs.edit()
-                                    .putInt(KEY_MODE + s, mode)
-                                    .putString(
-                                        KEY_CALENDAR_HREF + s,
-                                        if (mode == MODE_SINGLE_COLLECTION) singleHref else selectedCalHref
-                                    )
+                                    .putStringSet(KEY_SHOWN + s, shown)
+                                    .putBoolean(KEY_SHOW_ENTRIES + s, showEntries)
                                     .putStringSet(KEY_ALWAYS_ON + s, alwaysOn)
                                     .putInt(KEY_MAX_LINES + s, max)
                                     .putInt(KEY_BG_COLOR + s, bgColorArgb)
@@ -348,8 +331,9 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
 
     companion object {
         const val PREFS_NAME = "cfait_widget_prefs"
-        const val KEY_MODE = "today_note_mode"
         const val KEY_CALENDAR_HREF = "today_note_cal_href"
+        const val KEY_SHOWN = "today_note_shown"
+        const val KEY_SHOW_ENTRIES = "today_note_show_entries"
         const val KEY_ALWAYS_ON = "today_note_always_on"
         const val KEY_MAX_LINES = "today_note_max_lines"
         const val KEY_BG_COLOR = "today_note_bg_color"

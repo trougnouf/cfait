@@ -2066,7 +2066,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_tasks_related_to() and 0xFFFF) != 16440) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_today_notes() and 0xFFFF) != 4130) {
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_today_notes() and 0xFFFF) != 1472) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_get_token_context() and 0xFFFF) != 12634) {
@@ -2983,8 +2983,9 @@ public interface CfaitMobileInterface {
     /**
      * All visible, VJOURNAL-capable collections with their daily note for
      * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-     * today-note home-screen widget. Sorted in the normal collection order
-     * (the configured `collection_order`, then name).
+     * today-note home-screen widget. Returned in exactly the order
+     * `get_calendars` produces, i.e. the order the app shows everywhere
+     * (configured `collection_order` / size sorting applies).
      */
     fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote>
 
@@ -4197,8 +4198,9 @@ open class CfaitMobile :
     /**
      * All visible, VJOURNAL-capable collections with their daily note for
      * `date_str` (`YYYY-MM-DD`; today when unparseable), for the Android
-     * today-note home-screen widget. Sorted in the normal collection order
-     * (the configured `collection_order`, then name).
+     * today-note home-screen widget. Returned in exactly the order
+     * `get_calendars` produces, i.e. the order the app shows everywhere
+     * (configured `collection_order` / size sorting applies).
      */
     override fun `getTodayNotes`(`dateStr`: kotlin.String): List<MobileTodayNote> =
         FfiConverterSequenceTypeMobileTodayNote.lift(
