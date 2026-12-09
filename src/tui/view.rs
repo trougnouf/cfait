@@ -890,16 +890,24 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
         state.sidebar_pane_rect = split[1];
         state.sidebar_list_rect = wiki_block.inner(split[1]);
-        let sidebar_list = List::new(sidebar_items)
-            .block(wiki_block)
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD).bg(pal.blue));
+        let sidebar_list = List::new(sidebar_items).block(wiki_block).highlight_style(
+            Style::default()
+                .add_modifier(Modifier::BOLD)
+                .bg(pal.blue)
+                .fg(pal.white),
+        );
         f.render_stateful_widget(sidebar_list, split[1], &mut state.cal_state);
     } else {
         state.sidebar_list_rect = sidebar_block.inner(sidebar_area);
 
         let sidebar = List::new(sidebar_items)
             .block(sidebar_block)
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD).bg(pal.blue));
+            .highlight_style(
+                Style::default()
+                    .add_modifier(Modifier::BOLD)
+                    .bg(pal.blue)
+                    .fg(pal.white),
+            );
         f.render_stateful_widget(sidebar, sidebar_area, &mut state.cal_state);
     }
 
@@ -2368,7 +2376,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     .borders(Borders::ALL)
                     .title(format!(" {} ", title_with_hint)),
             )
-            .highlight_style(Style::default().bg(pal.blue));
+            .highlight_style(Style::default().bg(pal.blue).fg(pal.white));
         f.render_widget(Clear, area);
         f.render_stateful_widget(popup, area, &mut state.move_selection_state);
     }
@@ -2406,7 +2414,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 t!("edit"),
                 t!("delete")
             )))
-            .highlight_style(Style::default().bg(pal.blue));
+            .highlight_style(Style::default().bg(pal.blue).fg(pal.white));
         f.render_widget(Clear, area);
         f.render_stateful_widget(popup, area, &mut state.session_selection_state);
     }
