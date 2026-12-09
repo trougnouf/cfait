@@ -308,6 +308,25 @@ mod tests {
     }
 
     #[test]
+    fn latte_priority_colors_meet_wcag_aa_against_base() {
+        // The priority ramp lives in color_utils (shared with the GUI);
+        // tie its light branch to Latte's base here, since that is the
+        // light flavor the TUI ships data for.
+        let base = rgb(LATTE.base);
+        for priority in 1..=9 {
+            let (r, g, b) = crate::color_utils::get_priority_rgb(priority, false);
+            let c = contrast(
+                Color::Rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8),
+                base,
+            );
+            assert!(
+                c >= 4.5,
+                "latte priority !{priority} contrast is {c:.2}, need >= 4.5"
+            );
+        }
+    }
+
+    #[test]
     fn catppuccin_flavors_construct_with_the_right_polarity() {
         for (theme, is_dark) in [
             (AppTheme::CatppuccinLatte, false),
