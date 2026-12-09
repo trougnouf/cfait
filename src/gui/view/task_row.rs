@@ -360,7 +360,13 @@ pub fn view_task_row<'a>(
             };
 
             let mut color = if is_blocked {
-                Color::from_rgb(0.5, 0.5, 0.5)
+                // De-emphasized but readable: the fixed mid-gray washed out
+                // on light themes (3.5:1), so darken it there.
+                if is_dark_theme {
+                    Color::from_rgb(0.5, 0.5, 0.5)
+                } else {
+                    Color::from_rgb(0.3, 0.3, 0.3)
+                }
             } else if task.priority == 0 {
                 default_text_color
             } else {
@@ -613,11 +619,14 @@ pub fn view_task_row<'a>(
                     tags_row = tags_row.push(
                         container(text(rust_i18n::t!("blocked")).size(12).style(
                             |theme: &Theme| text::Style {
-                                color: Some(theme.extended_palette().background.base.text),
+                                // The theme text on the fixed red badge was
+                                // unreadable on light themes (1.6:1); use the
+                                // danger pair, guaranteed readable by iced.
+                                color: Some(theme.extended_palette().danger.base.text),
                             },
                         ))
-                        .style(|_| container::Style {
-                            background: Some(Color::from_rgb(0.8, 0.2, 0.2).into()),
+                        .style(|theme: &Theme| container::Style {
+                            background: Some(theme.extended_palette().danger.base.color.into()),
                             border: iced::Border {
                                 radius: 4.0.into(),
                                 ..Default::default()
