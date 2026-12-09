@@ -1178,35 +1178,18 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             Color::Rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
                         };
 
-                        // If task is done or cancelled, dim the color by blending toward the background (black).
-                        // A 25% transparency effect (i.e. 75% opacity) is approximated by scaling RGB by 0.75.
+                        // If task is done or cancelled, fade it toward the
+                        // theme background: 75% of the row color blended over
+                        // the background approximates 75% opacity. Scaling
+                        // toward black instead darkens completed rows on light
+                        // themes, making them more prominent rather than faded.
                         let is_done_or_cancelled =
                             t.status.is_done() || t.status == crate::model::TaskStatus::Cancelled;
                         if is_done_or_cancelled {
                             base_color = match base_color {
-                                Color::Rgb(r, g, b) => Color::Rgb(
-                                    ((r as f32) * 0.75) as u8,
-                                    ((g as f32) * 0.75) as u8,
-                                    ((b as f32) * 0.75) as u8,
-                                ),
-                                // For named/constant colors, approximate by scaling their RGB equivalents.
+                                // Terminal-default text has no RGB to blend.
                                 Color::Reset => pal.muted,
-                                Color::Red => Color::Rgb((255.0 * 0.75) as u8, 0, 0),
-                                Color::Yellow => {
-                                    Color::Rgb((255.0 * 0.75) as u8, (255.0 * 0.75) as u8, 0)
-                                }
-                                Color::DarkGray => Color::Rgb(
-                                    (105.0 * 0.75) as u8,
-                                    (105.0 * 0.75) as u8,
-                                    (105.0 * 0.75) as u8,
-                                ),
-                                Color::White => Color::Rgb(
-                                    (255.0 * 0.75) as u8,
-                                    (255.0 * 0.75) as u8,
-                                    (255.0 * 0.75) as u8,
-                                ),
-                                // Fallback: leave as-is if we don't recognize the variant.
-                                other => other,
+                                c => pal.dim(c),
                             };
                         }
 
@@ -2445,7 +2428,10 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 Span::raw("Task: "),
                 Span::styled(
                     task.summary.clone(),
-                    Style::default().add_modifier(Modifier::BOLD).fg(pal.white),
+                    // Body text on the popup's default background: use the
+                    // theme text color (an explicit white is invisible on
+                    // light terminal backgrounds).
+                    Style::default().add_modifier(Modifier::BOLD).fg(pal.text),
                 ),
             ]),
             Line::from(""),

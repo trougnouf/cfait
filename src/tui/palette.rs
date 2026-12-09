@@ -37,6 +37,13 @@ pub struct TuiPalette {
     /// Foreground on a bright/highlighted background (selections, search hits).
     pub on_bright_fg: Color,
 
+    // --- background ---
+    /// The theme's background color. Used as the blend target when fading
+    /// completed rows; it is not painted by the TUI itself (the terminal
+    /// provides the background). Generic themes cannot know the terminal's
+    /// actual background, so dark assumes black and light assumes white.
+    pub bg: Color,
+
     // --- accents ---
     /// Focused borders, active tabs, tree indicators, popup frames.
     pub accent: Color,
@@ -120,6 +127,7 @@ impl TuiPalette {
             gray: Color::Gray,
             white: Color::White,
             on_bright_fg: Color::Black,
+            bg: Color::Rgb(0, 0, 0),
             accent: Color::Yellow,
             heading: Color::Blue,
             link: Color::Cyan,
@@ -158,30 +166,31 @@ impl TuiPalette {
             is_dark: false,
             text: Color::Reset,
             muted: Color::DarkGray,
-            gray: Color::Gray,
+            gray: Color::Rgb(90, 90, 90),
             white: Color::White,
             on_bright_fg: Color::Black,
+            bg: Color::Rgb(255, 255, 255),
             accent: Color::Rgb(200, 100, 0),
-            heading: Color::Rgb(150, 50, 50),
+            heading: Color::Rgb(40, 80, 180),
             link: Color::Blue,
             code: Color::Rgb(150, 100, 0),
             fence: Color::Rgb(0, 120, 0),
-            location: Color::Magenta,
+            location: Color::Rgb(150, 0, 150),
             location_row: Color::Rgb(180, 100, 0),
-            due: Color::Magenta,
+            due: Color::Rgb(150, 0, 150),
             desc_header: Color::Blue,
             status: Color::Rgb(200, 100, 0),
             help_section: Color::Rgb(200, 100, 0),
             help_tab_fg: Color::White,
             success: Color::Green,
-            warning: Color::Yellow,
-            danger: Color::Red,
-            danger_light: Color::LightRed,
-            magenta: Color::Magenta,
-            cyan: Color::Cyan,
+            warning: Color::Rgb(140, 110, 0),
+            danger: Color::Rgb(180, 0, 0),
+            danger_light: Color::Rgb(190, 70, 70),
+            magenta: Color::Rgb(150, 0, 150),
+            cyan: Color::Rgb(0, 110, 110),
             blue: Color::Blue,
-            light_magenta: Color::LightMagenta,
-            relation: Color::LightBlue,
+            light_magenta: Color::Rgb(160, 50, 140),
+            relation: Color::Rgb(40, 90, 190),
             dependency: Color::Rgb(229, 152, 52),
             note: Color::Rgb(128, 128, 128),
             search_hit_bg: Color::Yellow,
@@ -190,5 +199,31 @@ impl TuiPalette {
             select_bg: Color::Rgb(255, 200, 100),
             task_select_bg: Color::Rgb(255, 200, 100),
         }
+    }
+
+    /// Fade a color toward the theme background ([`Self::bg`]): 75% of the
+    /// color blended over the background approximates 75% opacity. Named
+    /// colors are converted to their xterm RGB equivalents first; unknown
+    /// variants pass through unchanged.
+    ///
+    /// On dark themes the background is assumed black, which reproduces the
+    /// historical "scale RGB by 0.75" behaviour exactly; on light themes it
+    /// fades toward white so completed rows recede instead of darkening and
+    /// becoming more prominent.
+    pub fn dim(&self, color: Color) -> Color {
+        let fg = match color {
+            Color::Rgb(r, g, b) => (r, g, b),
+            Color::DarkGray => (105, 105, 105),
+            Color::Red => (255, 0, 0),
+            Color::Yellow => (255, 255, 0),
+            Color::White => (255, 255, 255),
+            other => return other,
+        };
+        let bg = match self.bg {
+            Color::Rgb(r, g, b) => (r, g, b),
+            _ => (0, 0, 0),
+        };
+        let blend = |f: u8, b: u8| (f as f32 * 0.75 + b as f32 * 0.25) as u8;
+        Color::Rgb(blend(fg.0, bg.0), blend(fg.1, bg.1), blend(fg.2, bg.2))
     }
 }
