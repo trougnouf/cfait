@@ -2087,7 +2087,7 @@ impl Config {
                 None,
                 None,
                 Some(
-                    " # String: App Theme (RustyDark, Light, Dark, etc). In the TUI, light themes adapt text contrast for light terminal backgrounds.",
+                    " # String: App Theme (RustyDark, Light, Dark, Catppuccin Mocha, etc). In the TUI, Catppuccin variants render with the official palette; other themes adapt text contrast for light/dark terminal backgrounds.",
                 ),
             ),
             (
