@@ -15,6 +15,7 @@ use crate::model::CalendarListEntry;
 use crate::model::parser::{SyntaxType, format_duration_compact, tokenize_smart_input};
 use crate::store::{TaskListItem, UNCATEGORIZED_ID};
 use crate::tui::action::SidebarMode;
+use crate::tui::palette::TuiPalette;
 use crate::tui::state::{AppState, Focus, InputMode};
 
 use rust_i18n::t;
@@ -42,6 +43,7 @@ fn push_highlighted_spans_tui(
     text: &str,
     template_style: Style,
     highlight_regex: Option<&regex::Regex>,
+    pal: &TuiPalette,
 ) {
     if let Some(re) = highlight_regex {
         let mut last_match = 0;
@@ -55,8 +57,8 @@ fn push_highlighted_spans_tui(
             spans.push(Span::styled(
                 text[mat.start()..mat.end()].to_string(),
                 template_style
-                    .fg(Color::Black)
-                    .bg(Color::Yellow)
+                    .fg(pal.on_bright_fg)
+                    .bg(pal.search_hit_bg)
                     .add_modifier(Modifier::BOLD),
             ));
             last_match = mat.end();
@@ -74,7 +76,7 @@ fn parse_inline_elements(
     base_style: Style,
     strip_markers: bool,
     highlight_regex: Option<&regex::Regex>,
-    is_dark_theme: bool,
+    pal: &TuiPalette,
 ) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let elements = crate::model::parser::parse_inline_markdown(text);
@@ -86,7 +88,7 @@ fn parse_inline_elements(
                     spans.push(Span::styled(
                         raw.to_string(),
                         Style::default()
-                            .fg(Color::DarkGray)
+                            .fg(pal.muted)
                             .add_modifier(Modifier::ITALIC),
                     ));
                 }
@@ -107,29 +109,21 @@ fn parse_inline_elements(
             )),
             crate::model::parser::InlineElement::Code { inner, raw } => Some((
                 if strip_markers { inner } else { raw },
-                Style::default().fg(if is_dark_theme {
-                    Color::Yellow
-                } else {
-                    Color::Rgb(150, 100, 0)
-                }),
+                Style::default().fg(pal.code),
             )),
             crate::model::parser::InlineElement::Link { text, raw, .. } => Some((
                 if strip_markers { text } else { raw },
-                Style::default().fg(if is_dark_theme {
-                    Color::Cyan
-                } else {
-                    Color::Blue
-                }),
+                Style::default().fg(pal.link),
             )),
         };
         let Some((txt, style)) = styled else {
             continue;
         };
-        push_highlighted_spans_tui(&mut spans, txt, style, highlight_regex);
+        push_highlighted_spans_tui(&mut spans, txt, style, highlight_regex, pal);
     }
     spans
 }
-fn highlight_markdown_raw(input: &str, is_dark_theme: bool) -> Text<'static> {
+fn highlight_markdown_raw(input: &str, pal: &TuiPalette) -> Text<'static> {
     use ratatui::text::Text;
     let mut lines = Vec::new();
 
@@ -147,49 +141,37 @@ fn highlight_markdown_raw(input: &str, is_dark_theme: bool) -> Text<'static> {
             spans.extend(crate::tui::view::parse_inline_elements(
                 line,
                 Style::default()
-                    .fg(if is_dark_theme {
-                        Color::Blue
-                    } else {
-                        Color::Rgb(150, 50, 50)
-                    })
+                    .fg(pal.heading)
                     .add_modifier(Modifier::BOLD),
                 false,
                 None,
-                is_dark_theme,
+                pal,
             ));
         } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
             spans.extend(crate::tui::view::parse_inline_elements(
                 line,
-                Style::default().fg(if is_dark_theme {
-                    Color::Yellow
-                } else {
-                    Color::Rgb(150, 100, 0)
-                }),
+                Style::default().fg(pal.code),
                 false,
                 None,
-                is_dark_theme,
+                pal,
             ));
         } else if trimmed.starts_with("> ") {
             spans.extend(crate::tui::view::parse_inline_elements(
                 line,
                 Style::default()
-                    .fg(Color::DarkGray)
+                    .fg(pal.muted)
                     .add_modifier(Modifier::ITALIC),
                 false,
                 None,
-                is_dark_theme,
+                pal,
             ));
         } else if trimmed.starts_with("```") {
             spans.extend(crate::tui::view::parse_inline_elements(
                 line,
-                Style::default().fg(if is_dark_theme {
-                    Color::Green
-                } else {
-                    Color::Rgb(0, 120, 0)
-                }),
+                Style::default().fg(pal.fence),
                 false,
                 None,
-                is_dark_theme,
+                pal,
             ));
         } else {
             spans.extend(crate::tui::view::parse_inline_elements(
@@ -197,7 +179,7 @@ fn highlight_markdown_raw(input: &str, is_dark_theme: bool) -> Text<'static> {
                 Style::default(),
                 false,
                 None,
-                is_dark_theme,
+                pal,
             ));
         }
 
@@ -244,6 +226,7 @@ fn goal_progress_entry(
     progress: u32,
     goal: &crate::config::Goal,
     history: &[f32],
+    pal: &TuiPalette,
 ) -> Text<'static> {
     let target = goal.target;
     let (cur_str, tar_str) = if goal.goal_type == crate::config::GoalType::Duration {
@@ -263,11 +246,7 @@ fn goal_progress_entry(
     let filled = (pct * bar_len as f32).round() as usize;
     let bar = format!("[{}{}]", "■".repeat(filled), " ".repeat(bar_len - filled));
 
-    let color = if pct >= 1.0 {
-        Color::Green
-    } else {
-        Color::Yellow
-    };
+    let color = if pct >= 1.0 { pal.success } else { pal.warning };
 
     let mut spans = vec![
         Span::styled(bar, Style::default().fg(color)),
@@ -276,11 +255,11 @@ fn goal_progress_entry(
 
     for &h_pct in history {
         let h_color = if h_pct >= 1.0 {
-            Color::Green
+            pal.success
         } else if h_pct > 0.0 {
-            Color::Yellow
+            pal.warning
         } else {
-            Color::DarkGray
+            pal.muted
         };
         spans.push(Span::styled("■", Style::default().fg(h_color)));
     }
@@ -354,7 +333,7 @@ fn sidebar_pane_block(
 }
 
 pub fn draw(f: &mut Frame, state: &mut AppState) {
-    let is_dark_theme = state.theme.is_dark();
+    let pal = &TuiPalette::from_theme(state.theme);
     let footer_height = if state.mode == InputMode::EditingDescription
         || matches!(state.mode, InputMode::EditingTree(_))
     {
@@ -415,11 +394,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
     let is_filter_empty = state.tasks.is_empty() && state.store.has_any_tasks();
     // Default border style for sidebar (may be overridden per-tab below)
     let mut sidebar_border_style = if state.active_focus == Focus::Sidebar {
-        Style::default().fg(if is_dark_theme {
-            Color::Yellow
-        } else {
-            Color::Rgb(200, 100, 0)
-        })
+        Style::default().fg(pal.accent)
     } else {
         Style::default()
     };
@@ -443,7 +418,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             Style::default()
                         }
                     } else {
-                        Style::default().fg(Color::DarkGray)
+                        Style::default().fg(pal.muted)
                     };
 
                     let prefix = if is_target { ">" } else { " " };
@@ -457,15 +432,9 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     ];
 
                     let text_style = if is_target {
-                        Style::default()
-                            .fg(if is_dark_theme {
-                                Color::Yellow
-                            } else {
-                                Color::Rgb(200, 100, 0)
-                            })
-                            .add_modifier(Modifier::BOLD)
+                        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
                     } else if !is_visible {
-                        Style::default().fg(Color::DarkGray)
+                        Style::default().fg(pal.muted)
                     } else {
                         Style::default()
                     };
@@ -487,7 +456,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             if all_cats.is_empty() {
                 items.push(ListItem::new(Line::from(Span::styled(
                     rust_i18n::t!("no_tags_found").to_string(),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(pal.muted),
                 ))));
             } else {
                 items.extend(all_cats.iter().map(|item| {
@@ -498,14 +467,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     };
                     let indent = "  ".repeat(item.depth as usize);
                     let tree_icon_span = if item.has_children && !item.is_expanded {
-                        Span::styled(
-                            "[+z]",
-                            Style::default().fg(if is_dark_theme {
-                                Color::Yellow
-                            } else {
-                                Color::Rgb(200, 100, 0)
-                            }),
-                        )
+                        Span::styled("[+z]", Style::default().fg(pal.accent))
                     } else {
                         Span::raw("")
                     };
@@ -520,7 +482,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         ListItem::new(Line::from(spans))
                     } else {
                         let (r, g, b) =
-                            color_utils::generate_tag_color(&item.full_key, is_dark_theme);
+                            color_utils::generate_tag_color(&item.full_key, pal.is_dark);
                         let color =
                             Color::Rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8);
                         let prefix = if item.display_name.contains('=') {
@@ -541,7 +503,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             }
             // ATTRIBUTION: If empty AND tags are selected -> Red Border
             if is_filter_empty && !state.selected_categories.is_empty() {
-                sidebar_border_style = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+                sidebar_border_style = Style::default().fg(pal.danger).add_modifier(Modifier::BOLD);
             }
             let logic = if state.match_all_categories {
                 rust_i18n::t!("match_and")
@@ -561,7 +523,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             if all_locs.is_empty() {
                 items.push(ListItem::new(Line::from(Span::styled(
                     rust_i18n::t!("no_locations").to_string(),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(pal.muted),
                 ))));
             } else {
                 items.extend(all_locs.iter().map(|item| {
@@ -572,14 +534,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     };
                     let indent = "  ".repeat(item.depth as usize);
                     let tree_icon_span = if item.has_children && !item.is_expanded {
-                        Span::styled(
-                            "[+z]",
-                            Style::default().fg(if is_dark_theme {
-                                Color::Yellow
-                            } else {
-                                Color::Rgb(200, 100, 0)
-                            }),
-                        )
+                        Span::styled("[+z]", Style::default().fg(pal.accent))
                     } else {
                         Span::raw("")
                     };
@@ -587,14 +542,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         Span::raw(indent),
                         Span::raw(selected),
                         tree_icon_span,
-                        Span::styled(
-                            " @@",
-                            Style::default().fg(if is_dark_theme {
-                                Color::LightCyan
-                            } else {
-                                Color::Magenta
-                            }),
-                        ),
+                        Span::styled(" @@", Style::default().fg(pal.location)),
                         Span::raw(format!("{} ({})", item.display_name, item.count)),
                     ];
                     ListItem::new(Line::from(spans))
@@ -602,7 +550,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             }
             // ATTRIBUTION: If empty AND locations are selected -> Red Border
             if is_filter_empty && !state.selected_locations.is_empty() {
-                sidebar_border_style = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+                sidebar_border_style = Style::default().fg(pal.danger).add_modifier(Modifier::BOLD);
             }
             (
                 format!("  {}", rust_i18n::t!("locations")).to_string(),
@@ -709,11 +657,11 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 let mut style = Style::default();
                 if is_selected {
                     style = style
-                        .bg(Color::Blue)
-                        .fg(Color::White)
+                        .bg(pal.blue)
+                        .fg(pal.white)
                         .add_modifier(Modifier::BOLD);
                 } else if is_today {
-                    style = style.fg(Color::Blue).add_modifier(Modifier::BOLD);
+                    style = style.fg(pal.blue).add_modifier(Modifier::BOLD);
                 } else if has_journal {
                     let color = if journal_cals.len() == 1 {
                         if let Some(hex) = &journal_cals[0].color
@@ -721,14 +669,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         {
                             Color::Rgb(r, g, b)
                         } else {
-                            Color::Green
+                            pal.success
                         }
                     } else {
-                        Color::Magenta
+                        pal.magenta
                     };
                     style = style.fg(color).add_modifier(Modifier::BOLD);
                 } else {
-                    style = style.fg(Color::Gray);
+                    style = style.fg(pal.gray);
                 }
 
                 current_spans.push(Span::styled(day_str, style));
@@ -748,7 +696,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 let span = if page.is_context {
                     Span::styled(
                         format!("{}↳ {}", indent, page.title),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(pal.muted),
                     )
                 } else {
                     let icon_str = if page.is_task {
@@ -786,23 +734,13 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         .and_then(|c| c.color.as_ref())
                         .and_then(|hex| color_utils::parse_hex_to_u8(hex))
                         .map(|(r, g, b)| Color::Rgb(r, g, b))
-                        .unwrap_or(if is_dark_theme {
-                            Color::Cyan
-                        } else {
-                            Color::Blue
-                        })
+                        .unwrap_or(pal.link)
                 } else {
-                    Color::DarkGray
+                    pal.muted
                 };
 
                 let style = if Some(&page.key) == state.journal_editing_uid.as_ref() {
-                    Style::default()
-                        .fg(if is_dark_theme {
-                            Color::Yellow
-                        } else {
-                            Color::Rgb(200, 100, 0)
-                        })
-                        .add_modifier(Modifier::BOLD)
+                    Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
                 } else {
                     Style::default().fg(color)
                 };
@@ -819,7 +757,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             if state.goals.is_empty() && state.cached_task_goals.is_empty() {
                 items.push(ListItem::new(Line::from(Span::styled(
                     rust_i18n::t!("goals_empty").to_string(),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(pal.muted),
                 ))));
             } else {
                 let mut keys: Vec<&String> = state.goals.keys().collect();
@@ -837,22 +775,18 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         progress,
                         goal,
                         &history,
+                        pal,
                     )));
                 }
 
                 for (_, summary, goal, progress, history) in &state.cached_task_goals {
                     items.push(ListItem::new(goal_progress_entry(
                         summary,
-                        Style::default()
-                            .add_modifier(Modifier::BOLD)
-                            .fg(if is_dark_theme {
-                                Color::Cyan
-                            } else {
-                                Color::Blue
-                            }),
+                        Style::default().add_modifier(Modifier::BOLD).fg(pal.link),
                         *progress,
                         goal,
                         history,
+                        pal,
                     )));
                 }
             }
@@ -868,11 +802,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
     // label. This keeps the shortcuts discoverable without opening help.
     // When the combined strip + label is too wide for the sidebar, the digit
     // strip drops to the bottom-right of the frame so both remain visible.
-    let accent = if is_dark_theme {
-        Color::Yellow
-    } else {
-        Color::Rgb(200, 100, 0)
-    };
+    let accent = pal.accent;
     let tabs: [(bool, SidebarMode, &str); 5] = [
         (state.show_calendars_tab, SidebarMode::Calendars, "1"),
         (state.show_tags_tab, SidebarMode::Categories, "2"),
@@ -888,7 +818,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         let style = if state.sidebar_mode == mode {
             Style::default().fg(accent).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(pal.muted)
         };
         digit_spans.push(Span::styled(format!(" {}", num), style));
     }
@@ -960,22 +890,16 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
         state.sidebar_pane_rect = split[1];
         state.sidebar_list_rect = wiki_block.inner(split[1]);
-        let sidebar_list = List::new(sidebar_items).block(wiki_block).highlight_style(
-            Style::default()
-                .add_modifier(Modifier::BOLD)
-                .bg(Color::Blue),
-        );
+        let sidebar_list = List::new(sidebar_items)
+            .block(wiki_block)
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD).bg(pal.blue));
         f.render_stateful_widget(sidebar_list, split[1], &mut state.cal_state);
     } else {
         state.sidebar_list_rect = sidebar_block.inner(sidebar_area);
 
         let sidebar = List::new(sidebar_items)
             .block(sidebar_block)
-            .highlight_style(
-                Style::default()
-                    .add_modifier(Modifier::BOLD)
-                    .bg(Color::Blue),
-            );
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD).bg(pal.blue));
         f.render_stateful_widget(sidebar, sidebar_area, &mut state.cal_state);
     }
 
@@ -1051,7 +975,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         let mut cal_spans = Vec::new();
         cal_spans.push(Span::styled(
             " [/]: Collection   ",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(pal.muted),
         ));
         for c in &visible_cals {
             let has_entry = state
@@ -1066,14 +990,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             {
                 Color::Rgb(r, g, b)
             } else {
-                Color::Cyan
+                pal.cyan
             };
 
             let mut style = Style::default().fg(color);
             if is_active {
                 style = style
                     .bg(color)
-                    .fg(Color::Black)
+                    .fg(pal.on_bright_fg)
                     .add_modifier(Modifier::BOLD);
             } else if !has_entry {
                 style = style.add_modifier(Modifier::DIM);
@@ -1091,7 +1015,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         if has_remote_cal && !has_remote_journal_cal {
             cal_spans.push(Span::styled(
                 rust_i18n::t!("journal_no_remote_vjournal").to_string(),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(pal.muted),
             ));
         }
         let cal_line = Line::from(cal_spans);
@@ -1172,7 +1096,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         md_text.lines.insert(0, Line::from(""));
         md_text.lines.insert(
             0,
-            Line::from(Span::styled("---", Style::default().fg(Color::DarkGray))),
+            Line::from(Span::styled("---", Style::default().fg(pal.muted))),
         );
         md_text.lines.insert(0, cal_line);
 
@@ -1220,11 +1144,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         );
                         ListItem::new(Line::from(Span::styled(
                             content,
-                            Style::default().fg(if is_dark_theme {
-                                Color::Cyan
-                            } else {
-                                Color::Blue
-                            }),
+                            Style::default().fg(pal.link),
                         )))
                     }
                     TaskListItem::CollapseGroup(_, depth) => {
@@ -1236,11 +1156,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         );
                         ListItem::new(Line::from(Span::styled(
                             content,
-                            Style::default().fg(if is_dark_theme {
-                                Color::Cyan
-                            } else {
-                                Color::Blue
-                            }),
+                            Style::default().fg(pal.link),
                         )))
                     }
                     TaskListItem::Task(t) => {
@@ -1254,12 +1170,11 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         // Compute a base color (as Color) based on priority / blocked state.
                         // We'll build the style from this color so we can dim it for done/cancelled tasks.
                         let mut base_color = if is_blocked {
-                            Color::DarkGray
+                            pal.muted
                         } else if t.priority == 0 || t.priority > 9 {
-                            Color::Reset
+                            pal.text
                         } else {
-                            let (r, g, b) =
-                                color_utils::get_priority_rgb(t.priority, is_dark_theme);
+                            let (r, g, b) = color_utils::get_priority_rgb(t.priority, pal.is_dark);
                             Color::Rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
                         };
 
@@ -1275,7 +1190,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                                     ((b as f32) * 0.75) as u8,
                                 ),
                                 // For named/constant colors, approximate by scaling their RGB equivalents.
-                                Color::Reset => Color::DarkGray,
+                                Color::Reset => pal.muted,
                                 Color::Red => Color::Rgb((255.0 * 0.75) as u8, 0, 0),
                                 Color::Yellow => {
                                     Color::Rgb((255.0 * 0.75) as u8, (255.0 * 0.75) as u8, 0)
@@ -1306,7 +1221,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         let mut base_style = Style::default().fg(base_color);
 
                         if t.is_search_context {
-                            base_color = Color::DarkGray;
+                            base_color = pal.muted;
                             base_style = base_style.fg(base_color).add_modifier(Modifier::DIM);
                         }
 
@@ -1353,7 +1268,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             // NEW TUI LOGIC for completion date
                             if let Some(done_dt) = t.completion_date() {
                                 let local_done = done_dt.with_timezone(&chrono::Local);
-                                let color = Color::DarkGray;
+                                let color = pal.muted;
                                 (
                                     format!(" 🗓️ {}", local_done.format("%Y-%m-%d %H:%M")),
                                     Style::default().fg(color),
@@ -1381,35 +1296,25 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                                 };
 
                                 if start_str == due.format_display() {
-                                    (
-                                        format!(" ►{}⌛", start_str),
-                                        Style::default().fg(Color::DarkGray),
-                                    )
+                                    (format!(" ►{}⌛", start_str), Style::default().fg(pal.muted))
                                 } else {
                                     (
                                         format!(" ►{}-{}⌛", start_str, due_str),
-                                        Style::default().fg(Color::DarkGray),
+                                        Style::default().fg(pal.muted),
                                     )
                                 }
                             } else {
-                                (
-                                    format!(" ►{}", start_str),
-                                    Style::default().fg(Color::DarkGray),
-                                )
+                                (format!(" ►{}", start_str), Style::default().fg(pal.muted))
                             }
                         } else if let Some(d) = t.effective_due.as_ref().or(t.due.as_ref()) {
                             let style = if t.is_overdue {
-                                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+                                Style::default().fg(pal.danger).add_modifier(Modifier::BOLD)
                             } else if t.is_due_today {
                                 Style::default()
-                                    .fg(Color::Yellow)
+                                    .fg(pal.warning)
                                     .add_modifier(Modifier::BOLD)
                             } else {
-                                Style::default().fg(if is_dark_theme {
-                                    Color::LightBlue
-                                } else {
-                                    Color::Magenta
-                                })
+                                Style::default().fg(pal.due)
                             };
 
                             (format!(" @{}⌛", d.format_display()), style)
@@ -1428,14 +1333,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         });
 
                         let tree_indicator = if t.has_visible_subtasks && t.collapsed {
-                            Span::styled(
-                                "[+z]",
-                                Style::default().fg(if is_dark_theme {
-                                    Color::Yellow
-                                } else {
-                                    Color::Rgb(200, 100, 0)
-                                }),
-                            )
+                            Span::styled("[+z]", Style::default().fg(pal.accent))
                         } else {
                             Span::raw("")
                         };
@@ -1461,14 +1359,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         if !dur_str.is_empty() {
                             metadata_spans.push(Span::styled(
                                 format!(" {}", dur_str),
-                                Style::default().fg(Color::DarkGray),
+                                Style::default().fg(pal.muted),
                             ));
                         }
                         if !recur_str.is_empty() {
                             let r_color = if t.is_relative_recurrence() {
-                                Color::Magenta
+                                pal.magenta
                             } else {
-                                Color::DarkGray
+                                pal.muted
                             };
                             metadata_spans.push(Span::styled(
                                 recur_str.to_string(),
@@ -1479,7 +1377,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         if t.pinned {
                             metadata_spans.push(Span::raw(" "));
                             metadata_spans
-                                .push(Span::styled("📌", Style::default().fg(Color::LightRed)));
+                                .push(Span::styled("📌", Style::default().fg(pal.danger_light)));
                         }
 
                         if state.show_priority_numbers && t.priority > 0 {
@@ -1498,7 +1396,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             metadata_spans.push(Span::styled(
                                 "🔔",
                                 Style::default()
-                                    .fg(Color::LightRed)
+                                    .fg(pal.danger_light)
                                     .add_modifier(Modifier::BOLD),
                             ));
                         }
@@ -1516,25 +1414,13 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
                         if t.geo.is_some() {
                             metadata_spans.push(Span::raw(" "));
-                            metadata_spans.push(Span::styled(
-                                "\u{ee69}",
-                                Style::default().fg(if is_dark_theme {
-                                    Color::LightBlue
-                                } else {
-                                    Color::Magenta
-                                }),
-                            ));
+                            metadata_spans
+                                .push(Span::styled("\u{ee69}", Style::default().fg(pal.due)));
                         }
                         if t.url.is_some() {
                             metadata_spans.push(Span::raw(" "));
-                            metadata_spans.push(Span::styled(
-                                "\u{f0789}",
-                                Style::default().fg(if is_dark_theme {
-                                    Color::LightBlue
-                                } else {
-                                    Color::Magenta
-                                }),
-                            ));
+                            metadata_spans
+                                .push(Span::styled("\u{f0789}", Style::default().fg(pal.due)));
                         }
 
                         // Right side (locations + visible tags)
@@ -1550,11 +1436,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             if !right_spans.is_empty() {
                                 right_spans.push(Span::raw(" "));
                             }
-                            let loc_color = if is_dark_theme {
-                                Color::Yellow
-                            } else {
-                                Color::Rgb(180, 100, 0)
-                            };
+                            let loc_color = pal.location_row;
                             right_spans
                                 .push(Span::styled("@@", dimmed(Style::default().fg(loc_color))));
                             right_spans.push(Span::styled(
@@ -1564,7 +1446,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         }
 
                         for cat in visible_tags {
-                            let (r, g, b) = color_utils::generate_tag_color(cat, is_dark_theme);
+                            let (r, g, b) = color_utils::generate_tag_color(cat, pal.is_dark);
                             if !right_spans.is_empty() {
                                 right_spans.push(Span::raw(" "));
                             }
@@ -1634,7 +1516,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             base_style,
                             true,
                             state.search_highlight_regex.as_deref(),
-                            is_dark_theme,
+                            pal,
                         );
 
                         let mut spans = vec![
@@ -1704,18 +1586,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
                                 let base_style = if is_header {
                                     Style::default()
-                                        .fg(if is_dark_theme {
-                                            Color::LightBlue
-                                        } else {
-                                            Color::Blue
-                                        })
+                                        .fg(pal.desc_header)
                                         .add_modifier(Modifier::BOLD)
                                 } else if trimmed.starts_with("> ") {
                                     Style::default()
-                                        .fg(Color::DarkGray)
+                                        .fg(pal.muted)
                                         .add_modifier(Modifier::ITALIC)
                                 } else {
-                                    Style::default().fg(Color::DarkGray)
+                                    Style::default().fg(pal.muted)
                                 };
 
                                 let desc_spans = crate::tui::view::parse_inline_elements(
@@ -1723,7 +1601,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                                     base_style,
                                     true,
                                     state.search_highlight_regex.as_deref(),
-                                    is_dark_theme,
+                                    pal,
                                 );
                                 let mut line_spans = vec![Span::raw(indent)];
                                 line_spans.extend(desc_spans);
@@ -2094,13 +1972,9 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         }
 
         let main_style = if state.active_focus == Focus::Main {
-            Style::default().fg(if is_dark_theme {
-                Color::Yellow
-            } else {
-                Color::Rgb(200, 100, 0)
-            })
+            Style::default().fg(pal.accent)
         } else if state.unsynced_changes {
-            Style::default().fg(Color::LightRed)
+            Style::default().fg(pal.danger_light)
         } else {
             Style::default()
         };
@@ -2115,12 +1989,8 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             .highlight_style(
                 Style::default()
                     .add_modifier(Modifier::BOLD)
-                    .bg(if is_dark_theme {
-                        Color::Green
-                    } else {
-                        Color::Rgb(255, 200, 100)
-                    })
-                    .fg(Color::Black),
+                    .bg(pal.task_select_bg)
+                    .fg(pal.on_bright_fg),
             );
         f.render_stateful_widget(task_list, main_chunks[0], &mut state.list_state);
 
@@ -2133,7 +2003,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             let details_block = Block::default()
                 .borders(Borders::ALL)
                 .title(format!(" {} ", rust_i18n::t!("details")))
-                .border_style(Style::default().fg(Color::Blue));
+                .border_style(Style::default().fg(pal.blue));
             let p = Paragraph::new(md_text)
                 .block(details_block)
                 .wrap(Wrap { trim: true })
@@ -2144,7 +2014,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 Block::default()
                     .borders(Borders::ALL)
                     .title(format!(" {} ", rust_i18n::t!("details")))
-                    .style(Style::default().fg(Color::DarkGray)),
+                    .style(Style::default().fg(pal.muted)),
             );
             f.render_widget(p, main_chunks[1]);
         }
@@ -2171,57 +2041,45 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         (
                             format!(" {} (0) ", rust_i18n::t!("search")),
                             "/ ",
-                            Color::Red,
+                            pal.danger,
                         )
                     } else {
-                        (format!(" {} ", rust_i18n::t!("search")), "/ ", Color::Green)
+                        (format!(" {} ", rust_i18n::t!("search")), "/ ", pal.success)
                     }
                 }
                 InputMode::Editing => (
                     format!(" {} ", rust_i18n::t!("edit_task_title")),
                     "> ",
-                    Color::Magenta,
+                    pal.magenta,
                 ),
                 InputMode::EditingDescription => (
                     format!(" {} ", rust_i18n::t!("edit_task_title")),
                     "📝 ",
-                    Color::Blue,
+                    pal.blue,
                 ),
-                InputMode::EditingTree(_) => (" Editing Tree ".to_string(), "🌳 ", Color::Cyan),
+                InputMode::EditingTree(_) => (" Editing Tree ".to_string(), "🌳 ", pal.cyan),
                 InputMode::Creating => {
                     if state.creating_child_of.is_some() {
                         (
                             format!(" {} ", rust_i18n::t!("mode_create")),
                             "> ",
-                            if is_dark_theme {
-                                Color::LightYellow
-                            } else {
-                                Color::Rgb(200, 150, 0)
-                            },
+                            pal.input_create_child,
                         )
                     } else {
                         (
                             format!(" {} ", rust_i18n::t!("mode_create")),
                             "> ",
-                            if is_dark_theme {
-                                Color::Yellow
-                            } else {
-                                Color::Rgb(180, 100, 0)
-                            },
+                            pal.input_create,
                         )
                     }
                 }
-                InputMode::AddingSession => (" Log Time ".to_string(), "> ", Color::Green),
-                InputMode::EditingSession(_, _) => (" Edit Time ".to_string(), "> ", Color::Yellow),
-                InputMode::JumpingToDate => (" Go to Date ".to_string(), "> ", Color::Yellow),
+                InputMode::AddingSession => (" Log Time ".to_string(), "> ", pal.success),
+                InputMode::EditingSession(_, _) => (" Edit Time ".to_string(), "> ", pal.warning),
+                InputMode::JumpingToDate => (" Go to Date ".to_string(), "> ", pal.warning),
                 _ => (
                     format!(" {} ", rust_i18n::t!("mode_create")),
                     "> ",
-                    if is_dark_theme {
-                        Color::Yellow
-                    } else {
-                        Color::Rgb(180, 100, 0)
-                    },
+                    pal.input_create,
                 ),
             };
 
@@ -2298,7 +2156,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     let style = match token.kind {
                         SyntaxType::Priority => {
                             let p = text.trim_start_matches('!').parse::<u8>().unwrap_or(0);
-                            let (r, g, b) = color_utils::get_priority_rgb(p, is_dark_theme);
+                            let (r, g, b) = color_utils::get_priority_rgb(p, pal.is_dark);
                             Style::default()
                                 .fg(Color::Rgb(
                                     (r * 255.0) as u8,
@@ -2307,18 +2165,13 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                                 ))
                                 .add_modifier(Modifier::BOLD)
                         }
-                        SyntaxType::DueDate => Style::default().fg(if is_dark_theme {
-                            Color::LightBlue
-                        } else {
-                            Color::Magenta
-                        }),
-                        SyntaxType::StartDate => Style::default().fg(Color::Green),
-                        SyntaxType::Recurrence => Style::default().fg(Color::Magenta),
-                        SyntaxType::Duration => Style::default().fg(Color::DarkGray),
+                        SyntaxType::DueDate => Style::default().fg(pal.due),
+                        SyntaxType::StartDate => Style::default().fg(pal.success),
+                        SyntaxType::Recurrence => Style::default().fg(pal.magenta),
+                        SyntaxType::Duration => Style::default().fg(pal.muted),
                         SyntaxType::Tag => {
                             let tag_name = text.trim_start_matches('#');
-                            let (r, g, b) =
-                                color_utils::generate_tag_color(tag_name, is_dark_theme);
+                            let (r, g, b) = color_utils::generate_tag_color(tag_name, pal.is_dark);
                             Style::default().fg(Color::Rgb(
                                 (r * 255.0) as u8,
                                 (g * 255.0) as u8,
@@ -2326,54 +2179,34 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                             ))
                         }
                         SyntaxType::Text => Style::default().fg(color),
-                        SyntaxType::Location => Style::default().fg(if is_dark_theme {
-                            Color::LightCyan
-                        } else {
-                            Color::Magenta
-                        }),
-                        SyntaxType::Url => Style::default().fg(if is_dark_theme {
-                            Color::LightBlue
-                        } else {
-                            Color::Magenta
-                        }),
-                        SyntaxType::Geo => Style::default().fg(Color::DarkGray),
-                        SyntaxType::Description => Style::default().fg(Color::Gray),
-                        SyntaxType::Reminder => Style::default().fg(Color::LightRed),
-                        SyntaxType::Operator => Style::default().fg(Color::Magenta), // Highlight boolean/operator tokens
-                        SyntaxType::Goal => Style::default()
-                            .fg(if is_dark_theme {
-                                Color::Cyan
-                            } else {
-                                Color::Blue
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        SyntaxType::Collection => {
-                            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+                        SyntaxType::Location => Style::default().fg(pal.location),
+                        SyntaxType::Url => Style::default().fg(pal.due),
+                        SyntaxType::Geo => Style::default().fg(pal.muted),
+                        SyntaxType::Description => Style::default().fg(pal.gray),
+                        SyntaxType::Reminder => Style::default().fg(pal.danger_light),
+                        SyntaxType::Operator => Style::default().fg(pal.magenta), // Highlight boolean/operator tokens
+                        SyntaxType::Goal => {
+                            Style::default().fg(pal.link).add_modifier(Modifier::BOLD)
                         }
-                        SyntaxType::Calendar => Style::default().fg(Color::Magenta), // Added for +cal/-cal
-                        SyntaxType::Pin => Style::default().fg(Color::LightRed), // Added for +pin/-pin
-                        SyntaxType::Filter => Style::default().fg(if is_dark_theme {
-                            Color::Cyan
-                        } else {
-                            Color::Blue
-                        }), // Added for search operators / filters
-                        SyntaxType::WikiLink => Style::default().fg(if is_dark_theme {
-                            Color::Cyan
-                        } else {
-                            Color::Blue
-                        }),
+                        SyntaxType::Collection => {
+                            Style::default().fg(pal.danger).add_modifier(Modifier::BOLD)
+                        }
+                        SyntaxType::Calendar => Style::default().fg(pal.magenta), // Added for +cal/-cal
+                        SyntaxType::Pin => Style::default().fg(pal.danger_light), // Added for +pin/-pin
+                        SyntaxType::Filter => Style::default().fg(pal.link), // Added for search operators / filters
+                        SyntaxType::WikiLink => Style::default().fg(pal.link),
                         SyntaxType::Dependency => Style::default()
-                            .fg(Color::Rgb(229, 152, 52))
+                            .fg(pal.dependency)
                             .add_modifier(Modifier::BOLD), // Orange for dep:
                         SyntaxType::Relation => Style::default()
-                            .fg(Color::LightBlue)
+                            .fg(pal.relation)
                             .add_modifier(Modifier::BOLD),
                         SyntaxType::Parent => Style::default()
-                            .fg(Color::Green)
+                            .fg(pal.success)
                             .add_modifier(Modifier::BOLD),
-                        SyntaxType::Note => Style::default()
-                            .fg(Color::Rgb(128, 128, 128))
-                            .add_modifier(Modifier::BOLD),
+                        SyntaxType::Note => {
+                            Style::default().fg(pal.note).add_modifier(Modifier::BOLD)
+                        }
                     };
                     input_spans.push(Span::styled(text, style));
                 }
@@ -2412,11 +2245,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         }
         _ => {
             let status = Paragraph::new(state.message.clone())
-                .style(Style::default().fg(if is_dark_theme {
-                    Color::Cyan
-                } else {
-                    Color::Rgb(200, 100, 0)
-                }))
+                .style(Style::default().fg(pal.status))
                 .block(
                     Block::default()
                         .borders(Borders::LEFT | Borders::TOP | Borders::BOTTOM)
@@ -2503,15 +2332,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     };
                     let mut item = ListItem::new(label);
                     if start + i == selected {
-                        item = item.style(
-                            Style::default()
-                                .bg(if is_dark_theme {
-                                    Color::Blue
-                                } else {
-                                    Color::Rgb(255, 200, 100)
-                                })
-                                .fg(Color::Black),
-                        );
+                        item = item.style(Style::default().bg(pal.select_bg).fg(pal.on_bright_fg));
                     }
                     item
                 })
@@ -2524,11 +2345,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         t!("suggestions"),
                         t!("suggestions_hint")
                     ))
-                    .border_style(Style::default().fg(if is_dark_theme {
-                        Color::Yellow
-                    } else {
-                        Color::Rgb(200, 100, 0)
-                    })),
+                    .border_style(Style::default().fg(pal.accent)),
             );
             f.render_widget(Clear, area);
             f.render_widget(popup, area);
@@ -2568,7 +2385,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     .borders(Borders::ALL)
                     .title(format!(" {} ", title_with_hint)),
             )
-            .highlight_style(Style::default().bg(Color::Blue));
+            .highlight_style(Style::default().bg(pal.blue));
         f.render_widget(Clear, area);
         f.render_stateful_widget(popup, area, &mut state.move_selection_state);
     }
@@ -2586,7 +2403,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 " {} (Del/x: Remove) ",
                 rust_i18n::t!("jump_to_related_task")
             )))
-            .highlight_style(Style::default().bg(Color::Blue).fg(Color::White));
+            .highlight_style(Style::default().bg(pal.blue).fg(pal.white));
         f.render_widget(Clear, area);
         f.render_stateful_widget(popup, area, &mut state.relationship_selection_state);
     }
@@ -2606,7 +2423,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 t!("edit"),
                 t!("delete")
             )))
-            .highlight_style(Style::default().bg(Color::Blue));
+            .highlight_style(Style::default().bg(pal.blue));
         f.render_widget(Clear, area);
         f.render_stateful_widget(popup, area, &mut state.session_selection_state);
     }
@@ -2621,16 +2438,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         let block = Block::default()
             .title(format!(" {} ", rust_i18n::t!("reminder_title")))
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::LightRed));
+            .border_style(Style::default().fg(pal.danger_light));
         let mut lines = vec![
             Line::from(""),
             Line::from(vec![
                 Span::raw("Task: "),
                 Span::styled(
                     task.summary.clone(),
-                    Style::default()
-                        .add_modifier(Modifier::BOLD)
-                        .fg(Color::White),
+                    Style::default().add_modifier(Modifier::BOLD).fg(pal.white),
                 ),
             ]),
             Line::from(""),
@@ -2642,7 +2457,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         if !desc_prose.is_empty() {
             lines.push(Line::from(Span::styled(
                 desc_prose,
-                Style::default().fg(Color::Gray),
+                Style::default().fg(pal.gray),
             )));
             lines.push(Line::from(""));
         }
@@ -2675,11 +2490,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(format!(" {} ", rust_i18n::t!("details")))
-            .border_style(Style::default().fg(if is_dark_theme {
-                Color::Yellow
-            } else {
-                Color::Rgb(200, 100, 0)
-            }));
+            .border_style(Style::default().fg(pal.accent));
         let p = Paragraph::new(md_text)
             .block(block)
             .wrap(Wrap { trim: true })
@@ -2713,7 +2524,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     "and_more",
                     tasks_to_delete.len() - 10,
                 ))
-                .style(Style::default().fg(Color::DarkGray)),
+                .style(Style::default().fg(pal.muted)),
             );
         }
 
@@ -2725,7 +2536,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             Block::default()
                 .borders(Borders::ALL)
                 .title(title)
-                .border_style(Style::default().fg(Color::Red)),
+                .border_style(Style::default().fg(pal.danger)),
         );
 
         f.render_widget(popup, area);
@@ -2773,21 +2584,9 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 Block::default()
                     .borders(Borders::ALL)
                     .title(title)
-                    .border_style(Style::default().fg(if is_dark_theme {
-                        Color::Yellow
-                    } else {
-                        Color::Rgb(200, 100, 0)
-                    })),
+                    .border_style(Style::default().fg(pal.accent)),
             )
-            .highlight_style(
-                Style::default()
-                    .bg(if is_dark_theme {
-                        Color::Blue
-                    } else {
-                        Color::Rgb(255, 200, 100)
-                    })
-                    .fg(Color::Black),
-            );
+            .highlight_style(Style::default().bg(pal.select_bg).fg(pal.on_bright_fg));
 
         f.render_stateful_widget(popup, area, &mut state.action_selection_state);
     }
@@ -2828,11 +2627,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         let block = Block::default()
             .title(title_str)
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(if is_dark_theme {
-                Color::Yellow
-            } else {
-                Color::Rgb(200, 100, 0)
-            }));
+            .border_style(Style::default().fg(pal.accent));
         let inner_area = block.inner(area);
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -2867,7 +2662,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             state.edit_scroll_x = cursor_col - viewport_width + 1;
         }
 
-        let styled_content = highlight_markdown_raw(&state.input_buffer, is_dark_theme);
+        let styled_content = highlight_markdown_raw(&state.input_buffer, pal);
         let p = Paragraph::new(styled_content)
             .block(Block::default())
             .scroll((state.edit_scroll_offset, state.edit_scroll_x));
@@ -2911,20 +2706,12 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 tab_spans.push(Span::styled(
                     label,
                     Style::default()
-                        .fg(if is_dark_theme {
-                            Color::Black
-                        } else {
-                            Color::White
-                        })
-                        .bg(if is_dark_theme {
-                            Color::Yellow
-                        } else {
-                            Color::Rgb(200, 100, 0)
-                        })
+                        .fg(pal.help_tab_fg)
+                        .bg(pal.accent)
                         .add_modifier(Modifier::BOLD),
                 ));
             } else {
-                tab_spans.push(Span::styled(label, Style::default().fg(Color::DarkGray)));
+                tab_spans.push(Span::styled(label, Style::default().fg(pal.muted)));
             }
             tab_spans.push(Span::raw(" "));
         }
@@ -2935,13 +2722,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         if tab == crate::help::HelpTab::About {
             lines.push(Line::from(Span::styled(
                 rust_i18n::t!("about_title").to_string(),
-                Style::default()
-                    .fg(if is_dark_theme {
-                        Color::Yellow
-                    } else {
-                        Color::Rgb(200, 100, 0)
-                    })
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from(
                 rust_i18n::t!(
@@ -2967,7 +2748,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             lines.push(Line::from(Span::styled(
                 rust_i18n::t!("support_card_title").to_string(),
                 Style::default()
-                    .fg(Color::LightMagenta)
+                    .fg(pal.light_magenta)
                     .add_modifier(Modifier::BOLD),
             )));
             lines.push(Line::from("Liberapay: https://liberapay.com/trougnouf"));
@@ -2993,17 +2774,13 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 lines.push(Line::from(Span::styled(
                     format!("--- {} ---", sec.title),
                     Style::default()
-                        .fg(if is_dark_theme {
-                            Color::LightCyan
-                        } else {
-                            Color::Rgb(200, 100, 0)
-                        })
+                        .fg(pal.help_section)
                         .add_modifier(Modifier::BOLD),
                 )));
                 for item in sec.items {
                     let keys_span = Span::styled(
                         format!("{:width$}", item.keys, width = 26),
-                        Style::default().fg(Color::Green),
+                        Style::default().fg(pal.success),
                     );
                     let desc_span = Span::raw(item.desc);
                     if item.example.is_empty() {
@@ -3014,7 +2791,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                                 " ({})",
                                 rust_i18n::t!("help_example", example = item.example)
                             ),
-                            Style::default().fg(Color::DarkGray),
+                            Style::default().fg(pal.muted),
                         );
                         lines.push(Line::from(vec![
                             Span::raw("  "),
@@ -3035,11 +2812,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 rust_i18n::t!("help"),
                 rust_i18n::t!("help_tab_to_switch")
             ))
-            .border_style(Style::default().fg(if is_dark_theme {
-                Color::Yellow
-            } else {
-                Color::Rgb(200, 100, 0)
-            }));
+            .border_style(Style::default().fg(pal.accent));
 
         let p = Paragraph::new(lines)
             .block(block)
