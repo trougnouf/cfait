@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -246,6 +247,8 @@ fun HomeScreen(
     var journalSelectedHref by rememberSaveable { mutableStateOf<String?>(null) }
     var lastSyncFailed by remember { mutableStateOf(false) }
     var localHasUnsynced by remember { mutableStateOf(hasUnsynced) }
+    var syncErrorDetail by remember { mutableStateOf<MobileSyncError?>(null) }
+    var showSyncErrorDialog by remember { mutableStateOf(false) }
     var isPullRefreshing by remember { mutableStateOf(false) }
     val goalIcon = rememberSaveable { NfIcons.GOAL_ICONS.random() }
     var showDeleteAllDialog by rememberSaveable { mutableStateOf(false) }
@@ -548,6 +551,9 @@ fun HomeScreen(
         scope.launch(Dispatchers.IO) {
             try {
                 localHasUnsynced = api.hasUnsyncedChanges()
+                // The persisted queue-head error survives process restarts, so it
+                // can be shown even when the failure happened in a background worker.
+                syncErrorDetail = if (localHasUnsynced) api.lastSyncError() else null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
             }
@@ -704,6 +710,11 @@ fun HomeScreen(
                 if (e is CancellationException) throw e
                 lastSyncFailed = true
                 showToast(context, context.getString(R.string.sync_error, e.message ?: ""), Toast.LENGTH_SHORT)
+                // Mirror into the Rust log so the failure also lands in cfait.log
+                try {
+                    api.logMessage("ERROR", "CfaitManualSync", "Sync failed: ${e.message ?: e.javaClass.simpleName}")
+                } catch (_: Exception) {
+                }
                 api.loadFromCache()
                 updateTaskList()
             } finally {
@@ -1125,7 +1136,20 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(hasUnsynced) { localHasUnsynced = hasUnsynced }
+    LaunchedEffect(hasUnsynced) {
+        localHasUnsynced = hasUnsynced
+        if (hasUnsynced) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    syncErrorDetail = api.lastSyncError()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
+            }
+        } else {
+            syncErrorDetail = null
+        }
+    }
 
     LaunchedEffect(pendingTabId, tabs) {
         if (pendingTabId != null) {
@@ -1542,6 +1566,40 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteAllDialog = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    if (showSyncErrorDialog) {
+        val err = syncErrorDetail
+        AlertDialog(
+            onDismissRequest = { showSyncErrorDialog = false },
+            title = { Text(stringResource(R.string.sync_error_details_title)) },
+            text = {
+                Column {
+                    if (err != null) {
+                        Text(err.summary, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(err.message)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.sync_error_attempts, err.attempts.toInt()),
+                            color = Color.Gray,
+                            fontSize = 13.sp
+                        )
+                    } else {
+                        Text(stringResource(R.string.sync_error_no_details))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSyncErrorDialog = false
+                    handleRefresh()
+                }) { Text(stringResource(R.string.sync_now)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncErrorDialog = false }) { Text(stringResource(R.string.dismiss)) }
             }
         )
     }
@@ -2559,7 +2617,22 @@ fun HomeScreen(
                             lastSyncFailed -> Pair(NfIcons.SYNC_OFF, Color(0xFFFFB300))
                             else -> Pair(NfIcons.REFRESH, MaterialTheme.colorScheme.onSurface)
                         }
-                        IconButton(onClick = { handleRefresh() }) {
+                        // Tap to sync; long-press to see why the last sync failed
+                        // (persisted in journal.json, so it survives restarts).
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .combinedClickable(
+                                    onClick = { handleRefresh() },
+                                    onLongClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            syncErrorDetail = api.lastSyncError()
+                                            showSyncErrorDialog = true
+                                        }
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             NfIcon(
                                 icon,
                                 18.sp,

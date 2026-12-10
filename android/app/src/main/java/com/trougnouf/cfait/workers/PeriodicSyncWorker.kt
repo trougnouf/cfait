@@ -65,6 +65,13 @@ class PeriodicSyncWorker(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e("CfaitPeriodicSync", "Sync failed", e)
+            // Mirror the failure into the Rust logger so it also lands in
+            // cfait.log (included in "Export debug data"), not just logcat.
+            try {
+                val app = context.applicationContext as CfaitApplication
+                app.api.logMessage("ERROR", "CfaitPeriodicSync", "Sync failed: ${e.message ?: e.javaClass.simpleName}")
+            } catch (_: Exception) {
+            }
 
             val intent = Intent(NotificationActionWorker.BROADCAST_REFRESH)
             intent.putExtra(NotificationActionWorker.KEY_SYNC_ERROR, e.message)

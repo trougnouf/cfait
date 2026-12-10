@@ -504,6 +504,16 @@ pub struct MobileLatLon {
     pub lon: f64,
 }
 
+/// Why the front of the sync queue is failing, persisted in journal.json
+/// (`last_error`) so it survives process restarts. Surfaced in the app so
+/// users can see sync errors without logcat or exporting debug data.
+#[derive(uniffi::Record)]
+pub struct MobileSyncError {
+    pub summary: String,
+    pub message: String,
+    pub attempts: u32,
+}
+
 /// A location-based reminder (`rem:@@loc` / `rem:geo:lat,lon`) pending on some task.
 #[derive(uniffi::Record)]
 pub struct MobileLocationReminder {
@@ -1540,6 +1550,18 @@ impl CfaitMobile {
 
     pub fn has_unsynced_changes(&self) -> bool {
         !crate::journal::Journal::load(self.ctx.as_ref()).is_empty()
+    }
+
+    /// The persisted reason the sync queue head is failing, if any. Cleared
+    /// when the queue empties, so this only reports an actual sync error.
+    pub fn last_sync_error(&self) -> Option<MobileSyncError> {
+        crate::journal::Journal::load(self.ctx.as_ref())
+            .last_error
+            .map(|e| MobileSyncError {
+                summary: e.summary,
+                message: e.message,
+                attempts: e.attempts,
+            })
     }
 
     pub fn has_any_tasks(&self) -> bool {

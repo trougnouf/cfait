@@ -983,6 +983,8 @@ internal object IntegrityCheckingUniffiLib {
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_isolate_calendar(): Int
 
+    external fun uniffi_cfait_checksum_method_cfaitmobile_last_sync_error(): Int
+
     external fun uniffi_cfait_checksum_method_cfaitmobile_load_from_cache(): Int
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_log_message(): Int
@@ -1424,6 +1426,11 @@ internal object UniffiLib {
         `href`: RustBuffer.ByValue,
         uniffi_out_err: Pointer,
     ): Unit
+
+    external fun uniffi_cfait_fn_method_cfaitmobile_last_sync_error(
+        `ptr`: Long,
+        uniffi_out_err: Pointer,
+    ): RustBuffer.ByValue
 
     external fun uniffi_cfait_fn_method_cfaitmobile_load_from_cache(
         `ptr`: Long,
@@ -2094,6 +2101,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_isolate_calendar() and 0xFFFF) != 8362) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_last_sync_error() and 0xFFFF) != 43614) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_load_from_cache() and 0xFFFF) != 12813) {
@@ -3021,6 +3031,12 @@ public interface CfaitMobileInterface {
     fun `isOidcSignedIn`(): kotlin.Boolean
 
     fun `isolateCalendar`(`href`: kotlin.String)
+
+    /**
+     * The persisted reason the sync queue head is failing, if any. Cleared
+     * when the queue empties, so this only reports an actual sync error.
+     */
+    fun `lastSyncError`(): MobileSyncError?
 
     fun `loadFromCache`()
 
@@ -4349,6 +4365,22 @@ open class CfaitMobile :
                 )
             }
         }
+
+    /**
+     * The persisted reason the sync queue head is failing, if any. Cleared
+     * when the queue empties, so this only reports an actual sync error.
+     */
+    override fun `lastSyncError`(): MobileSyncError? =
+        FfiConverterOptionalTypeMobileSyncError.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_cfait_fn_method_cfaitmobile_last_sync_error(
+                        it,
+                        _status,
+                    )
+                }
+            },
+        )
 
     override fun `loadFromCache`() =
         callWithHandle {
@@ -6376,6 +6408,47 @@ public object FfiConverterTypeMobileSuggestion : FfiConverterRustBuffer<MobileSu
         FfiConverterString.write(value.`description`, buf)
         FfiConverterInt.write(value.`rangeStart`, buf)
         FfiConverterInt.write(value.`rangeEnd`, buf)
+    }
+}
+
+/**
+ * Why the front of the sync queue is failing, persisted in journal.json
+ * (`last_error`) so it survives process restarts. Surfaced in the app so
+ * users can see sync errors without logcat or exporting debug data.
+ */
+data class MobileSyncError(
+    var `summary`: kotlin.String,
+    var `message`: kotlin.String,
+    var `attempts`: kotlin.UInt,
+) {
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMobileSyncError : FfiConverterRustBuffer<MobileSyncError> {
+    override fun read(buf: ByteBuffer): MobileSyncError =
+        MobileSyncError(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+
+    override fun allocationSize(value: MobileSyncError) =
+        (
+            FfiConverterString.allocationSize(value.`summary`) +
+                FfiConverterString.allocationSize(value.`message`) +
+                FfiConverterUInt.allocationSize(value.`attempts`)
+        )
+
+    override fun write(
+        value: MobileSyncError,
+        buf: ByteBuffer,
+    ) {
+        FfiConverterString.write(value.`summary`, buf)
+        FfiConverterString.write(value.`message`, buf)
+        FfiConverterUInt.write(value.`attempts`, buf)
     }
 }
 
@@ -8754,6 +8827,38 @@ public object FfiConverterOptionalTypeMobileResolvedDependency : FfiConverterRus
         } else {
             buf.put(1)
             FfiConverterTypeMobileResolvedDependency.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeMobileSyncError : FfiConverterRustBuffer<MobileSyncError?> {
+    override fun read(buf: ByteBuffer): MobileSyncError? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeMobileSyncError.read(buf)
+    }
+
+    override fun allocationSize(value: MobileSyncError?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeMobileSyncError.allocationSize(value)
+        }
+    }
+
+    override fun write(
+        value: MobileSyncError?,
+        buf: ByteBuffer,
+    ) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeMobileSyncError.write(value, buf)
         }
     }
 }
