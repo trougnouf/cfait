@@ -1586,24 +1586,27 @@ impl Task {
             .any(|a| matches!(a.trigger, AlarmTrigger::Absolute(t) if t == dt))
     }
 
+    /// Whether any *active* (unacknowledged) alarm fired recently. Acknowledged
+    /// (dismissed/snoozed) alarms are inert and deliberately ignored: dismissing
+    /// a reminder says nothing about the task itself, so it must not affect
+    /// sorting.
     pub fn has_active_or_recent_alarm(&self, default_time: NaiveTime) -> bool {
         let now = Utc::now();
         self.alarms.iter().any(|alarm| {
-            if let Some(ack) = alarm.acknowledged {
-                (now - ack).num_hours().abs() < 24
-            } else {
-                let trigger_dt = match alarm.trigger {
-                    AlarmTrigger::Absolute(dt) => dt,
-                    AlarmTrigger::Relative(mins) => {
-                        let Some(anchor) = self.relative_alarm_anchor(default_time) else {
-                            return false;
-                        };
-                        anchor + chrono::Duration::minutes(mins as i64)
-                    }
-                    AlarmTrigger::Location { .. } => return false,
-                };
-                trigger_dt <= now && (now - trigger_dt).num_days() < 3
+            if alarm.acknowledged.is_some() {
+                return false;
             }
+            let trigger_dt = match alarm.trigger {
+                AlarmTrigger::Absolute(dt) => dt,
+                AlarmTrigger::Relative(mins) => {
+                    let Some(anchor) = self.relative_alarm_anchor(default_time) else {
+                        return false;
+                    };
+                    anchor + chrono::Duration::minutes(mins as i64)
+                }
+                AlarmTrigger::Location { .. } => return false,
+            };
+            trigger_dt <= now && (now - trigger_dt).num_days() < 3
         })
     }
 

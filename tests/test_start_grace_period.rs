@@ -192,7 +192,7 @@ fn test_grace_period_zero_pushes_all_future_starts() {
 }
 
 #[test]
-fn test_acknowledged_alarm_keeps_task_in_active_section() {
+fn test_acknowledged_alarm_does_not_keep_task_in_active_section() {
     let ctx = Arc::new(TestContext::new());
     let mut store = TaskStore::new(ctx);
     let aliases = HashMap::new();
@@ -204,7 +204,8 @@ fn test_acknowledged_alarm_keeps_task_in_active_section() {
     task_with_ack_alarm.priority = 5;
     task_with_ack_alarm.calendar_href = "cal1".to_string();
 
-    // Add an acknowledged alarm (dismissed recently)
+    // Add an acknowledged alarm (dismissed recently): a dismissed reminder is
+    // inert, so it must not keep the future-start task out of the future rank.
     let mut alarm = Alarm::new_absolute(now - Duration::hours(2));
     alarm.acknowledged = Some(now - Duration::hours(1));
     task_with_ack_alarm.alarms.push(alarm);
@@ -287,28 +288,30 @@ fn test_acknowledged_alarm_keeps_task_in_active_section() {
     assert!(without_alarm_pos.is_some());
     assert!(normal_pos.is_some());
 
-    // Task with acknowledged alarm should stay in active section (before future section)
+    // Both future-start tasks go to the future section; the acknowledged alarm
+    // must not pull its task back into the active section above the normal task.
     assert!(
-        with_alarm_pos.unwrap() < without_alarm_pos.unwrap(),
-        "Task with acknowledged alarm should not be pushed to future section"
+        normal_pos.unwrap() < with_alarm_pos.unwrap()
+            && normal_pos.unwrap() < without_alarm_pos.unwrap(),
+        "Acknowledged alarm must not keep a future-start task in the active section: {filtered:?}"
     );
 }
 
 #[test]
-fn test_any_acknowledged_alarm_keeps_task_active() {
+fn test_old_acknowledged_alarm_does_not_keep_task_active() {
     let ctx = Arc::new(TestContext::new());
     let mut store = TaskStore::new(ctx);
     let aliases = HashMap::new();
     let now = Utc::now();
 
-    // Task starting in 5 days with acknowledged alarm (user engaged with it)
+    // Task starting in 5 days with acknowledged alarm (dismissed long ago)
     let mut task_with_alarm = Task::new("Task with dismissed alarm", &aliases, None);
     task_with_alarm.dtstart = Some(DateType::Specific(now + Duration::days(5)));
     task_with_alarm.priority = 5;
     task_with_alarm.calendar_href = "cal1".to_string();
 
-    // Add an acknowledged alarm - doesn't matter when it was acknowledged
-    // The user engaged with this task instance, so it should stay visible
+    // Add an acknowledged alarm - a dismissed alarm never affects sorting,
+    // no matter when it was acknowledged.
     let mut alarm = Alarm::new_absolute(now - Duration::days(10));
     alarm.acknowledged = Some(now - Duration::days(10));
     task_with_alarm.alarms.push(alarm);
@@ -391,11 +394,97 @@ fn test_any_acknowledged_alarm_keeps_task_active() {
     assert!(without_alarm_pos.is_some());
     assert!(normal_pos.is_some());
 
-    // Task with acknowledged alarm should come before task without alarm
-    // (with alarm stays in rank 5, without alarm goes to rank 6)
+    // Both future-start tasks belong to the future section, after the normal
+    // task; the acknowledged alarm must not keep its task in the active section.
     assert!(
-        with_alarm_pos.unwrap() < without_alarm_pos.unwrap(),
-        "Task with acknowledged alarm should stay in active section, not pushed to Future"
+        normal_pos.unwrap() < with_alarm_pos.unwrap()
+            && normal_pos.unwrap() < without_alarm_pos.unwrap(),
+        "Acknowledged alarm must not keep a future-start task in the active section: {filtered:?}"
+    );
+}
+
+/// An *active* (unacknowledged) alarm that fired recently still keeps a
+/// future-start task out of the future section — only acknowledged (dismissed)
+/// alarms are inert for sorting purposes.
+#[test]
+fn test_active_recently_fired_alarm_keeps_task_in_active_section() {
+    let ctx = Arc::new(TestContext::new());
+    let mut store = TaskStore::new(ctx);
+    let aliases = HashMap::new();
+    let now = Utc::now();
+
+    // Task starting in 5 days (beyond 1-day grace) with a still-active alarm
+    // that fired an hour ago
+    let mut task_with_alarm = Task::new("Task with ringing reminder", &aliases, None);
+    task_with_alarm.dtstart = Some(DateType::Specific(now + Duration::days(5)));
+    task_with_alarm.priority = 5;
+    task_with_alarm.calendar_href = "cal1".to_string();
+    let alarm = Alarm::new_absolute(now - Duration::hours(1));
+    task_with_alarm.alarms.push(alarm);
+
+    // Task starting in 5 days without any alarms
+    let mut task_no_alarm = Task::new("Task without reminder", &aliases, None);
+    task_no_alarm.dtstart = Some(DateType::Specific(now + Duration::days(5)));
+    task_no_alarm.priority = 5;
+    task_no_alarm.calendar_href = "cal1".to_string();
+
+    // Normal task with no start date
+    let mut normal_task = Task::new("Normal task", &aliases, None);
+    normal_task.priority = 5;
+    normal_task.calendar_href = "cal1".to_string();
+
+    store.add_task(task_with_alarm.clone());
+    store.add_task(task_no_alarm.clone());
+    store.add_task(normal_task.clone());
+
+    let empty_set = HashSet::new();
+    let options = FilterOptions {
+        active_cal_href: None,
+        hidden_calendars: &empty_set,
+        calendars: &[],
+        selected_categories: &empty_set,
+        selected_locations: &empty_set,
+        match_all_categories: false,
+        search_term: "",
+        hide_completed_global: false,
+        hide_fully_completed_tags: false,
+        hide_aliases_in_sidebar: false,
+        cutoff_date: None,
+        min_duration: None,
+        max_duration: None,
+        include_unset_duration: true,
+        urgent_days: 1,
+        urgent_prio: 1,
+        default_priority: 5,
+        start_grace_period_days: 1,
+        sort_standard_by_priority: false,
+        sort_preset: SortPreset::default(),
+        expanded_done_groups: &empty_set,
+        expanded_tags: &empty_set,
+        expanded_locations: &empty_set,
+        max_done_roots: usize::MAX,
+        max_done_subtasks: usize::MAX,
+        tag_aliases: &HashMap::new(),
+        search_collapsed_tasks: &HashSet::new(),
+        focused_task_uid: None,
+        paused_sort_behavior: PausedSortBehavior::default(),
+        sort_tiebreak_recent: false,
+        default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+    };
+
+    let filtered = store.filter(options).items;
+    let pos = |s: &str| {
+        filtered
+            .iter()
+            .position(
+                |t| matches!(t, cfait::store::TaskListItem::Task(task) if task.summary.contains(s)),
+            )
+            .unwrap()
+    };
+
+    assert!(
+        pos("ringing reminder") < pos("without reminder"),
+        "Active recently-fired alarm should keep the future-start task out of the future section: {filtered:?}"
     );
 }
 
