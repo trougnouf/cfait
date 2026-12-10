@@ -5066,7 +5066,27 @@ impl TaskStore {
             }
 
             let mut sorted_keys: Vec<String> = counts.keys().cloned().collect();
-            sorted_keys.sort();
+            // Sort segment-wise (by ':'-separated parts), not as raw strings:
+            // UIs render this list flat, indented by depth, so a parent key must
+            // sort immediately before all of its descendants. A raw string sort
+            // would place e.g. "work2" between "work" and "work:project" ('2' <
+            // ':'), visually nesting "work:project" under the "work2" sibling.
+            sorted_keys.sort_by(|a, b| {
+                a.split(':')
+                    .collect::<Vec<_>>()
+                    .cmp(&b.split(':').collect::<Vec<_>>())
+            });
+
+            // A key has children iff another key extends it with ":{segment}".
+            // Mark every proper ancestor prefix once instead of searching per key.
+            let mut parents_with_children: HashSet<&str> = HashSet::new();
+            for key in &sorted_keys {
+                let mut idx = 0;
+                while let Some(pos) = key[idx..].find(':') {
+                    parents_with_children.insert(&key[..idx + pos]);
+                    idx += pos + 1;
+                }
+            }
 
             let mut results = Vec::new();
             for key in &sorted_keys {
@@ -5096,16 +5116,7 @@ impl TaskStore {
                     .unwrap_or(parts.last().unwrap())
                     .to_string();
 
-                // sorted_keys is sorted, so a key has children iff some key starts
-                // with "{key}:". A sibling that sorts between `key` and `key:`
-                // (e.g. "garden-bed" between "garden" and "garden:flowers") would
-                // defeat a next-key check, so binary-search the prefix instead.
-                let prefix = format!("{key}:");
-                let has_children = match sorted_keys.binary_search(&prefix) {
-                    Ok(idx) | Err(idx) => {
-                        idx < sorted_keys.len() && sorted_keys[idx].starts_with(&prefix)
-                    }
-                };
+                let has_children = parents_with_children.contains(key.as_str());
 
                 let alias_key_to_check = if is_location {
                     format!("@@{}", key)

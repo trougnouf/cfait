@@ -133,6 +133,78 @@ fn test_filter_hierarchical_tags() {
     }
 }
 
+/// Tag/location aggregates are rendered as a flat list indented by depth, so a
+/// parent key must sort immediately before its descendants. A raw string sort
+/// would place "work2" between "work" and "work:project" ('2' < ':'), visually
+/// nesting the "work:project" subtag under the "work2" sibling.
+#[test]
+fn test_tag_aggregates_sort_segment_wise_so_subtags_stay_under_their_parent() {
+    let mut store = make_store();
+
+    for (i, tag) in ["work", "work2", "work:project", "work2:x"]
+        .iter()
+        .enumerate()
+    {
+        let mut t = Task::new(&format!("Task {i} #{tag}"), &HashMap::new(), None);
+        t.uid = format!("{i}");
+        t.calendar_href = "cal1".to_string();
+        store.add_task(t);
+    }
+
+    let empty_set = HashSet::new();
+    let mut expanded_tags = HashSet::new();
+    expanded_tags.insert("work".to_string());
+    expanded_tags.insert("work2".to_string());
+    let filter_res = store.filter(FilterOptions {
+        active_cal_href: None,
+        hidden_calendars: &empty_set,
+        calendars: &[],
+        selected_categories: &empty_set,
+        selected_locations: &empty_set,
+        match_all_categories: false,
+        search_term: "",
+        hide_completed_global: false,
+        hide_fully_completed_tags: false,
+        hide_aliases_in_sidebar: false,
+        cutoff_date: None,
+        min_duration: None,
+        max_duration: None,
+        include_unset_duration: true,
+        urgent_days: 1,
+        urgent_prio: 1,
+        default_priority: 5,
+        start_grace_period_days: 1,
+        sort_standard_by_priority: false,
+        sort_preset: SortPreset::default(),
+        expanded_done_groups: &empty_set,
+        expanded_tags: &expanded_tags,
+        expanded_locations: &empty_set,
+        max_done_roots: usize::MAX,
+        max_done_subtasks: usize::MAX,
+        tag_aliases: &HashMap::new(),
+        search_collapsed_tasks: &HashSet::new(),
+        focused_task_uid: None,
+        paused_sort_behavior: PausedSortBehavior::default(),
+        sort_tiebreak_recent: false,
+        default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+    });
+
+    let order: Vec<(&str, u32, bool)> = filter_res
+        .categories
+        .iter()
+        .map(|c| (c.full_key.as_str(), c.depth, c.has_children))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("work", 0, true),
+            ("work:project", 1, false),
+            ("work2", 0, true),
+            ("work2:x", 1, false),
+        ]
+    );
+}
+
 #[test]
 fn test_hide_hidden_calendars() {
     let mut store = make_store();
