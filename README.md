@@ -52,7 +52,7 @@ We offer both **Stable** and **Rolling** releases. We highly encourage users to 
 * **👺 FreeBSD:** Available in [Ports/Packages](https://www.freshports.org/deskutils/cfait/), install with `pkg install cfait`
 * **📱 Android:** Get it on [F-Droid](https://f-droid.org/packages/com.trougnouf.cfait/), [Google Play](https://play.google.com/store/apps/details?id=com.trougnouf.cfait), or download the APK.
 * **🪟 Windows:** Check the [Releases page](https://git.disroot.org/trougnouf/cfait/releases) for binaries.
-* **🍎 MacOS:** Download pre-compiled binaries provided by Martin Stut on https://static.stut.de/cfait-macos/
+* **🍎 MacOS:** Install via Homebrew (`brew tap trougnouf/cfait https://github.com/trougnouf/cfait && brew install trougnouf/cfait/cfait`, or add `--HEAD` for the latest rolling build), or download pre-compiled binaries provided by Martin Stut on https://static.stut.de/cfait-macos/
 * **⚙️ Rust (Cargo):** `cargo install cfait` (TUI) or `cargo install cfait --features gui --bin cfait-gui` (GUI).
 
 ### 🔐 Verifying release artifacts
