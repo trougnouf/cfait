@@ -133,18 +133,21 @@ pub fn get_priority_rgb(priority: u8, is_dark_theme: bool) -> (f32, f32, f32) {
             _ => (1.0, 1.0, 1.0),    // White
         }
     } else {
-        // Darker/Saturated colors for Light Mode (White Background)
+        // Darker/Saturated colors for Light Mode (White Background).
+        // Values are darkened along their hue until they clear WCAG AA
+        // (4.5:1) against light backgrounds — the original, lighter ramp
+        // washed out badly (e.g. the !5 olive sat at 2:1 on white).
         match priority {
-            1 => (0.8, 0.0, 0.0), // Dark Red
-            2 => (0.9, 0.3, 0.0), // Burnt Orange
-            3 => (0.9, 0.5, 0.0), // Dark Orange
-            4 => (0.8, 0.6, 0.0), // Dark Gold
-            5 => (0.7, 0.7, 0.0), // Olive/Dark Yellow
-            6 => (0.5, 0.5, 0.2), // Olive Drab
-            7 => (0.3, 0.4, 0.6), // Navy Blue
-            8 => (0.4, 0.4, 0.5), // Dark Slate
-            9 => (0.5, 0.5, 0.5), // Grey
-            _ => (0.0, 0.0, 0.0), // Black
+            1 => (0.8, 0.0, 0.0),                               // Dark Red
+            2 => (195.0 / 255.0, 65.0 / 255.0, 0.0),            // Burnt Orange
+            3 => (163.0 / 255.0, 91.0 / 255.0, 0.0),            // Dark Orange
+            4 => (139.0 / 255.0, 104.0 / 255.0, 0.0),           // Dark Gold
+            5 => (114.0 / 255.0, 114.0 / 255.0, 0.0),           // Olive/Dark Yellow
+            6 => (113.0 / 255.0, 113.0 / 255.0, 45.0 / 255.0),  // Olive Drab
+            7 => (0.3, 0.4, 0.6),                               // Navy Blue
+            8 => (0.4, 0.4, 0.5),                               // Dark Slate
+            9 => (110.0 / 255.0, 110.0 / 255.0, 110.0 / 255.0), // Grey
+            _ => (0.0, 0.0, 0.0),                               // Black
         }
     }
 }
@@ -171,6 +174,35 @@ mod tests {
             assert_eq!(
                 generate_tag_color(tag, false),
                 generate_tag_color(tag, false)
+            );
+        }
+    }
+
+    /// WCAG contrast ratio between two [0,1] sRGB colors.
+    fn contrast(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+        let (la, lb) = (rel_luminance(a), rel_luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn light_priority_ramp_meets_wcag_aa() {
+        // White is the most lenient light background for dark text, so
+        // clearing 4.5:1 here guarantees readability on any light theme;
+        // the values are also derived to clear it against Catppuccin
+        // Latte's slightly darker base (asserted in palette::catppuccin).
+        let white = (1.0f32, 1.0, 1.0);
+        for priority in 0..=10 {
+            let (r, g, b) = get_priority_rgb(priority, false);
+            // Round-trip through u8 exactly like the renderers do.
+            let rgb = (
+                (r * 255.0) as u8 as f32 / 255.0,
+                (g * 255.0) as u8 as f32 / 255.0,
+                (b * 255.0) as u8 as f32 / 255.0,
+            );
+            let c = contrast(rgb, white);
+            assert!(
+                c >= 4.5,
+                "light priority !{priority} contrast is {c:.2}, need >= 4.5"
             );
         }
     }

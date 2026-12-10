@@ -4,6 +4,7 @@
 pub mod action;
 pub mod handlers;
 pub mod network;
+pub mod palette;
 pub mod state;
 pub mod view;
 
