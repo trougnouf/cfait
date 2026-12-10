@@ -1,8 +1,11 @@
+# NOTE: The 'tag' below is automatically updated by scripts/prepare_release.py (run by cargo release)
 class Cfait < Formula
   desc "Fast task/TODO manager with CalDAV sync (TUI)"
   homepage "https://git.disroot.org/trougnouf/cfait"
-  url "https://github.com/trougnouf/cfait/archive/refs/tags/v1.2.1.tar.gz"
-  sha256 "b4493613c94b5079d7d204d72c900474e3d1f84bab0fb65af999fe54c0877bf7"
+  # Git URL pinned by tag (no tarball sha256): the tag does not exist yet when
+  # prepare_release.py runs as a cargo-release pre-release hook, and Homebrew
+  # resolves the tag itself at install time.
+  url "https://github.com/trougnouf/cfait.git", using: :git, tag: "v1.2.1"
   license "GPL-3.0-or-later"
   head "https://github.com/trougnouf/cfait.git", branch: "master"
 

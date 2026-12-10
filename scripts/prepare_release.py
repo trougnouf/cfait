@@ -121,11 +121,14 @@ def main():
             with open(flatpak_manifest, "w") as f:
                 f.write(manifest_content)
 
-    # 8. Stage all files for git and update Cargo.lock
+    # 8. UPDATE HOMEBREW FORMULA (the tap lives in this repo)
+    homebrew_formula = _update_homebrew_formula(version_string)
+
+    # 9. Stage all files for git and update Cargo.lock
     print("🔒 Updating Cargo.lock...")
     subprocess.run(["cargo", "generate-lockfile"], check=True)
 
-    # 9. REGENERATE RUST DEPENDENCY LICENSES
+    # 10. REGENERATE RUST DEPENDENCY LICENSES
     # cargo-about reads Cargo.lock, so this must run after the lockfile update.
     licenses_path = "LICENSES/RUST_DEPENDENCIES.html"
     print(f"📜 Regenerating {licenses_path}...")
@@ -136,7 +139,7 @@ def main():
             check=True,
         )
 
-    # 10. STAGE ALL FILES FOR GIT
+    # 11. STAGE ALL FILES FOR GIT
     files_to_add = [
         fastlane_file,
         metainfo_path,
@@ -146,6 +149,7 @@ def main():
         licenses_path,
         # We add the manifest if it exists, so the version bump is committed
         flatpak_manifest if os.path.exists(flatpak_manifest) else None,
+        homebrew_formula,
     ]
 
     # Filter out None values
@@ -156,6 +160,37 @@ def main():
         ["git", "add"] + files_to_add,
         check=True,
     )
+
+
+def _update_homebrew_formula(version_string: str):
+    """Bump the Homebrew tap formula (Formula/cfait.rb) to the new tag.
+
+    This runs as a cargo-release pre-release hook, i.e. BEFORE the release
+    commit, tag and push exist, so the formula uses a git URL pinned by
+    `tag:` — there is no tarball sha256 to fill in yet (Homebrew resolves
+    the tag itself when users install). Purely offline. Returns the
+    formula path, or None if the repo has no Homebrew tap.
+    """
+    formula_path = "Formula/cfait.rb"
+    if not os.path.exists(formula_path):
+        return None
+
+    print(f"🍺 Updating Homebrew formula: {formula_path} -> v{version_string}")
+    with open(formula_path, "r") as f:
+        content = f.read()
+    content, n = re.subn(
+        r'(tag:\s*")v[0-9][0-9.]*(")',
+        rf"\g<1>v{version_string}\g<2>",
+        content,
+        count=1,
+    )
+    if n != 1:
+        print(f"Error: no 'tag: \"v...\"' line found in {formula_path}")
+        sys.exit(1)
+    with open(formula_path, "w") as f:
+        f.write(content)
+    print(f"✅ Updated formula tag to v{version_string}")
+    return formula_path
 
 
 def _parse_changelog_to_appstream(changelog_md: str) -> str:
