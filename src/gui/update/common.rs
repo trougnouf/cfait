@@ -446,6 +446,56 @@ pub fn flash_info_message(app: &mut GuiApp, msg: String) -> Task<Message> {
     )
 }
 
+/// Height of one line in the journal editor: the default text size (16)
+/// times the default line-height factor (1.3).
+const JOURNAL_EDITOR_LINE_HEIGHT: f32 = 16.0 * 1.3;
+/// Vertical padding of the journal editor (`.padding(12)` in the view).
+const JOURNAL_EDITOR_VERTICAL_PADDING: f32 = 24.0;
+
+/// Number of lines currently visible in the journal editor viewport.
+/// Falls back to a window-size estimate if the viewport bounds have not been
+/// registered yet.
+pub fn journal_editor_visible_lines(app: &GuiApp) -> i32 {
+    let height = get_focus_bounds(&iced::widget::Id::new(
+        crate::gui::view::focusable::JOURNAL_EDITOR_VIEWPORT_ID,
+    ))
+    .map(|rect| rect.height)
+    .unwrap_or_else(|| (app.current_window_size.height - 220.0).max(100.0));
+    // Subtract one line of margin so estimation error can't hide the caret.
+    (((height - JOURNAL_EDITOR_VERTICAL_PADDING) / JOURNAL_EDITOR_LINE_HEIGHT).floor() as i32 - 1)
+        .max(1)
+}
+
+/// Track a scroll action performed on the journal editor (e.g. mouse wheel).
+/// All scroll changes flow through `Message::JournalContentChanged`, so the
+/// tracked offset stays in sync; it is clamped to the valid range.
+pub fn track_journal_editor_scroll(app: &mut GuiApp, lines: i32) {
+    let max =
+        (app.journal_editor_content.line_count() as i32 - journal_editor_visible_lines(app)).max(0);
+    app.journal_editor_scroll = (app.journal_editor_scroll + lines).clamp(0, max);
+}
+
+/// Scroll the journal editor just enough to keep the caret visible, mirroring
+/// the TUI's edit-scroll behavior. iced's `text_editor` only scrolls on mouse
+/// wheel, so without this the text being typed can end up below the viewport.
+pub fn ensure_journal_editor_caret_visible(app: &mut GuiApp) {
+    let visible = journal_editor_visible_lines(app);
+    let caret = app.journal_editor_content.cursor().position.line as i32;
+    let scroll = app.journal_editor_scroll;
+    let lines = if caret >= scroll + visible {
+        caret - (scroll + visible) + 1
+    } else if caret < scroll {
+        caret - scroll
+    } else {
+        0
+    };
+    if lines != 0 {
+        app.journal_editor_content
+            .perform(iced::widget::text_editor::Action::Scroll { lines });
+        app.journal_editor_scroll = (scroll + lines).max(0);
+    }
+}
+
 /// Scroll the main list to the selected task.
 ///
 /// This helper prefers a bounds-aware pixel-accurate scroll when we have a widget Id

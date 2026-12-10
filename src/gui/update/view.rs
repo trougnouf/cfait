@@ -4,8 +4,9 @@ use crate::gui::async_ops::*;
 use crate::gui::message::Message;
 use crate::gui::state::{AppState, Focus, GuiApp, ResizeDirection, SidebarMode};
 use crate::gui::update::common::{
-    active_suggestion_editor, indent_line, outdent_line, refresh_filtered_tasks, save_config,
-    scroll_to_selected, scroll_to_selected_delayed, set_active_focus,
+    active_suggestion_editor, ensure_journal_editor_caret_visible, indent_line, outdent_line,
+    refresh_filtered_tasks, save_config, scroll_to_selected, scroll_to_selected_delayed,
+    set_active_focus, track_journal_editor_scroll,
 };
 use crate::gui::update::tasks;
 use crate::store::select_weighted_random_index;
@@ -105,8 +106,9 @@ fn flush_journal_save(app: &mut GuiApp) {
             if !mints.is_empty() {
                 let cursor_pos = app.journal_editor_content.cursor().position;
                 let retagged = crate::model::extractor::inject_uid_tags(&new_text, &mints);
-                app.journal_editor_content =
-                    iced::widget::text_editor::Content::with_text(&retagged);
+                app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(
+                    &retagged,
+                ));
                 app.journal_editor_content
                     .move_to(iced::widget::text_editor::Cursor {
                         position: cursor_pos,
@@ -133,10 +135,11 @@ fn load_daily_note_into(app: &mut GuiApp, href: &str, date: chrono::NaiveDate) {
             &entry.uid,
             &app.calendars,
         );
-        app.journal_editor_content = iced::widget::text_editor::Content::with_text(&md);
-        app.journal_editing_uid = Some(entry.uid.clone());
+        let uid = entry.uid.clone();
+        app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(&md));
+        app.journal_editing_uid = Some(uid);
     } else {
-        app.journal_editor_content = iced::widget::text_editor::Content::new();
+        app.set_journal_editor_content(iced::widget::text_editor::Content::new());
         app.journal_editing_uid = None;
     }
 }
@@ -235,7 +238,7 @@ fn create_journal_page(app: &mut GuiApp, parent_uid: Option<String>) -> Task<Mes
 
     app.active_cal_href = Some(target_href);
     app.journal_editing_uid = Some(uid);
-    app.journal_editor_content = iced::widget::text_editor::Content::with_text("");
+    app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(""));
     app.journal_history.clear();
     app.editor_maximized = true;
     set_active_focus(app, Focus::JournalTitle);
@@ -610,8 +613,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                         app.journal_editing_uid = Some(final_uid);
                         app.journal_title_input =
                             crate::model::parser::strip_quotes(path_segs.last().unwrap());
-                        app.journal_editor_content =
-                            iced::widget::text_editor::Content::with_text("");
+                        app.set_journal_editor_content(
+                            iced::widget::text_editor::Content::with_text(""),
+                        );
                         app.journal_history.clear();
                         app.editor_maximized = true;
 
@@ -1130,8 +1134,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                                 &uid,
                                 &app.calendars,
                             );
-                            app.journal_editor_content =
-                                iced::widget::text_editor::Content::with_text(&md);
+                            app.set_journal_editor_content(
+                                iced::widget::text_editor::Content::with_text(&md),
+                            );
                             app.journal_history.clear();
                         }
                     } else if let Some(href) = app
@@ -1177,7 +1182,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     &uid,
                     &app.calendars,
                 );
-                app.journal_editor_content = iced::widget::text_editor::Content::with_text(&md);
+                app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(&md));
                 app.journal_history.clear();
                 app.editor_maximized = true;
             } else {
@@ -1237,6 +1242,12 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
         }
         Message::JournalContentChanged(action) => {
             set_active_focus(app, Focus::Journal);
+            // The editor only scrolls on mouse wheel; track the offset so the
+            // caret can be kept visible while typing.
+            let is_scroll = matches!(action, iced::widget::text_editor::Action::Scroll { .. });
+            if let iced::widget::text_editor::Action::Scroll { lines } = action {
+                track_journal_editor_scroll(app, lines);
+            }
             let is_enter = matches!(
                 action,
                 iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Enter)
@@ -1280,6 +1291,11 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                         }
                     }
                 }
+            }
+            // Keep the caret on screen while typing; manual (wheel) scrolls
+            // are left alone so the user can scroll away to re-read.
+            if !is_scroll {
+                ensure_journal_editor_caret_visible(app);
             }
             if old_text != app.journal_editor_content.text() {
                 app.journal_history.push(old_text);

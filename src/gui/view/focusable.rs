@@ -12,6 +12,10 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::RwLock;
 
+/// Widget id under which the journal editor's viewport bounds are registered,
+/// so the update logic can tell how many lines are visible.
+pub const JOURNAL_EDITOR_VIEWPORT_ID: &str = "journal_editor_viewport";
+
 /// Global registry mapping a widget `Id` -> its last-known bounds.
 static FOCUS_BOUNDS: LazyLock<RwLock<HashMap<widget::Id, Rectangle>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));

@@ -3087,7 +3087,12 @@ fn view_journal_main_pane<'a>(app: &'a GuiApp) -> Element<'a, Message> {
         column![]
     };
 
-    let editor_col = column![editor, banner_element];
+    // Wrap the editor in a `focusable` so its viewport bounds are registered
+    // and the update logic can keep the caret visible while typing.
+    let editor_viewport: Element<'_, Message> = focusable::focusable(editor)
+        .id(focusable::JOURNAL_EDITOR_VIEWPORT_ID)
+        .into();
+    let editor_col = column![editor_viewport, banner_element];
 
     let editor_container = container(editor_col)
         .width(Length::Fill)

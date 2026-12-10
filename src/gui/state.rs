@@ -145,6 +145,10 @@ pub struct GuiApp {
     pub sidebar_selection_idx: usize,
     pub journal_date: chrono::NaiveDate,
     pub journal_editor_content: text_editor::Content,
+    /// Approximate scroll offset (in lines) of the journal editor. iced's
+    /// `text_editor::Content` does not expose its scroll position, so the app
+    /// tracks it here to keep the caret visible while typing.
+    pub journal_editor_scroll: i32,
     pub journal_editing_href: Option<String>,
     pub journal_editing_uid: Option<String>,
     pub journal_title_input: String,
@@ -411,6 +415,13 @@ pub struct GuiApp {
 }
 
 impl GuiApp {
+    /// Replace the journal editor content. Setting new text resets the
+    /// editor's scroll to the top, so the tracked scroll offset resets too.
+    pub fn set_journal_editor_content(&mut self, content: text_editor::Content) {
+        self.journal_editor_content = content;
+        self.journal_editor_scroll = 0;
+    }
+
     /// Start a confetti burst if celebrations are enabled and the task is not
     /// done yet. Call before dispatching the completion intent, so the
     /// pre-completion status decides whether this is a completion or an undo.
@@ -745,6 +756,7 @@ impl Default for GuiApp {
             sidebar_selection_idx: 0,
             journal_date: chrono::Local::now().date_naive(),
             journal_editor_content: text_editor::Content::new(),
+            journal_editor_scroll: 0,
             journal_editing_href: None,
             journal_editing_uid: None,
             journal_title_input: String::new(),

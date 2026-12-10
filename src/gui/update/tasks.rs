@@ -167,9 +167,10 @@ fn handle_journal_text_undo(app: &mut GuiApp) -> Task<Message> {
         .journal_history
         .pop_undo(app.journal_editor_content.text())
     {
-        app.journal_editor_content = text_editor::Content::with_text(&prev);
+        app.set_journal_editor_content(text_editor::Content::with_text(&prev));
         app.journal_editor_content
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        common::ensure_journal_editor_caret_visible(app);
         return schedule_journal_save(app);
     }
     Task::none()
@@ -180,9 +181,10 @@ fn handle_journal_text_redo(app: &mut GuiApp) -> Task<Message> {
         .journal_history
         .pop_redo(app.journal_editor_content.text())
     {
-        app.journal_editor_content = text_editor::Content::with_text(&next);
+        app.set_journal_editor_content(text_editor::Content::with_text(&next));
         app.journal_editor_content
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        common::ensure_journal_editor_caret_visible(app);
         return schedule_journal_save(app);
     }
     Task::none()
