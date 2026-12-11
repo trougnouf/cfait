@@ -601,14 +601,7 @@ async fn execute_task_action(
             intent = Some(AppIntent::TogglePin { uid });
         }
         CreateSubtask => {
-            let mut initial_input = String::new();
-            for cat in &task.categories {
-                initial_input.push_str(&format!("#{} ", crate::model::parser::quote_value(cat)));
-            }
-            for loc in &task.locations {
-                initial_input.push_str(&format!("@@{} ", crate::model::parser::quote_value(loc)));
-            }
-            state.input_buffer = initial_input;
+            state.input_buffer = task.initial_child_input();
             state.cursor_position = state.input_buffer.chars().count();
             state.mode = InputMode::Creating;
             state.creating_with_desc = false;
@@ -3190,7 +3183,13 @@ pub async fn handle_key_event(
                 if let Some(uid) = target_uid {
                     if state.sidebar_mode == SidebarMode::Journal {
                         let summary = state.store.get_summary(&uid).unwrap_or_default();
-                        state.input_buffer = "is:page ".to_string();
+                        // A real page inherits its context; a bare day context
+                        // gets a plain sub-page marker.
+                        state.input_buffer = state
+                            .store
+                            .get_task_ref(&uid)
+                            .map(|t| t.initial_child_input())
+                            .unwrap_or_else(|| "is:page ".to_string());
                         state.cursor_position = state.input_buffer.chars().count();
 
                         state.mode = InputMode::Creating;
@@ -3200,19 +3199,7 @@ pub async fn handle_key_event(
                         state.message = rust_i18n::t!("new_child_of", name = summary).to_string();
                     } else if let Some(task) = state.store.get_task_ref(&uid) {
                         let summary = task.summary.clone();
-                        let mut initial_input = String::new();
-                        for cat in &task.categories {
-                            initial_input
-                                .push_str(&format!("#{} ", crate::model::parser::quote_value(cat)));
-                        }
-                        for loc in &task.locations {
-                            initial_input.push_str(&format!(
-                                "@@{} ",
-                                crate::model::parser::quote_value(loc)
-                            ));
-                        }
-
-                        state.input_buffer = initial_input;
+                        state.input_buffer = task.initial_child_input();
                         state.cursor_position = state.input_buffer.chars().count();
 
                         state.mode = InputMode::Creating;

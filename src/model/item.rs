@@ -2014,11 +2014,61 @@ impl Task {
         }
         self.categories.sort();
     }
+
+    /// Prefill text for a new child task: the parent's page marker, categories
+    /// and locations, so the child lands in the same context.
+    pub fn initial_child_input(&self) -> String {
+        let mut s = String::new();
+        if self.is_journal {
+            s.push_str("is:page ");
+        }
+        for cat in &self.categories {
+            s.push_str(&format!("#{} ", crate::model::parser::quote_value(cat)));
+        }
+        for loc in &self.locations {
+            s.push_str(&format!("@@{} ", crate::model::parser::quote_value(loc)));
+        }
+        s
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_child_input_inherits_context_from_parent() {
+        // Categories are sorted by the parser, so the order is deterministic.
+        let parent = Task::new(
+            "Water the tomatoes #garden #balcony @@home is:page",
+            &HashMap::new(),
+            None,
+        );
+        assert!(parent.is_journal);
+        assert_eq!(
+            parent.initial_child_input(),
+            "is:page #balcony #garden @@home "
+        );
+    }
+
+    #[test]
+    fn initial_child_input_quotes_values_with_spaces() {
+        let parent = Task::new(
+            "Plan the hike #\"mountain trip\" @@\"home office\"",
+            &HashMap::new(),
+            None,
+        );
+        assert_eq!(
+            parent.initial_child_input(),
+            "#\"mountain trip\" @@\"home office\" "
+        );
+    }
+
+    #[test]
+    fn initial_child_input_is_empty_for_plain_parent() {
+        let parent = Task::new("Buy milk", &HashMap::new(), None);
+        assert_eq!(parent.initial_child_input(), "");
+    }
 
     fn cal(href: &str, supports: Option<bool>) -> CalendarListEntry {
         CalendarListEntry {

@@ -689,10 +689,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.selected_uid = Some(parent_uid.clone());
             app.creating_with_desc = false;
 
-            app.input_value =
-                text_editor::Content::with_text(&make_initial_child_task_input(app, &parent_uid));
-            app.input_value
-                .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+            prefill_child_input(app, &parent_uid);
 
             app.input_history.clear();
             app.desc_history.clear();
@@ -1743,20 +1740,15 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
     }
 }
 
-fn make_initial_child_task_input(app: &GuiApp, parent_uid: &str) -> String {
-    let mut initial_input = String::new();
-    if let Some(parent) = app.store.get_task_ref(parent_uid) {
-        if parent.is_journal {
-            initial_input.push_str("is:page ");
-        }
-        for cat in &parent.categories {
-            initial_input.push_str(&format!("#{} ", crate::model::parser::quote_value(cat)));
-        }
-        for loc in &parent.locations {
-            initial_input.push_str(&format!("@@{} ", crate::model::parser::quote_value(loc)));
-        }
-    }
-    initial_input
+fn prefill_child_input(app: &mut GuiApp, parent_uid: &str) {
+    let text = app
+        .store
+        .get_task_ref(parent_uid)
+        .map(|parent| parent.initial_child_input())
+        .unwrap_or_default();
+    app.input_value = text_editor::Content::with_text(&text);
+    app.input_value
+        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
 }
 
 fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
@@ -2255,12 +2247,10 @@ fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
                 app.input_value = text_editor::Content::with_text(&clean_input);
                 app.description_value = text_editor::Content::with_text(&cleaned_desc);
             } else {
-                if app.child_lock_active && app.creating_child_of.is_some() {
-                    app.input_value = text_editor::Content::with_text(
-                        &make_initial_child_task_input(app, &parent_uid),
-                    );
-                    app.input_value
-                        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                if app.child_lock_active
+                    && let Some(lock_parent_uid) = app.creating_child_of.clone()
+                {
+                    prefill_child_input(app, &lock_parent_uid);
                 } else {
                     app.input_value = text_editor::Content::new();
                 }
