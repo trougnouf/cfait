@@ -116,24 +116,25 @@ pub fn compare_calendars_with_size(
 }
 
 pub fn resolve_collection(target: &str, calendars: &[CalendarListEntry], default: &str) -> String {
-    let lower = target.to_lowercase();
+    use crate::model::matcher::{contains_ignore_case, fold_accents};
+    let lower = fold_accents(target);
     let norm = lower.trim_end_matches('/');
     // Exact name first, then exact href, then name substring. Href substring
     // is deliberately not used: CalDAV hrefs embed the account path, so a
     // collection named like the account ("trougnouf") would resolve to
     // whichever remote collection happens to be listed first.
-    if let Some(c) = calendars.iter().find(|c| c.name.to_lowercase() == lower) {
+    if let Some(c) = calendars.iter().find(|c| fold_accents(&c.name) == lower) {
         return c.href.clone();
     }
     if let Some(c) = calendars
         .iter()
-        .find(|c| c.href.to_lowercase().trim_end_matches('/') == norm)
+        .find(|c| fold_accents(&c.href).trim_end_matches('/') == norm)
     {
         return c.href.clone();
     }
     if let Some(c) = calendars
         .iter()
-        .find(|c| c.name.to_lowercase().contains(&lower))
+        .find(|c| contains_ignore_case(&c.name, &lower))
     {
         return c.href.clone();
     }

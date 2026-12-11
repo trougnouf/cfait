@@ -590,7 +590,7 @@
     "help_journal_delete_page": "Delete the selected page",
     "help_journal_archive": "Archive / unarchive the selected page",
     "help_journal_promote": "Promote the selected page one level up (remove its parent)",
-    "help_search_matches": "Matches summary or description",
+    "help_search_matches": "Matches summary or description (case- and accent-insensitive)",
     "help_search_operators": "Compare operators for filters",
     "help_shortcuts": "Shortcuts",
     "help_shortcuts_tab": " Shortcuts ",

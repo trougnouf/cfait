@@ -17,6 +17,7 @@
 
 use crate::model::item::{Task, TaskStatus};
 use chrono::NaiveDate;
+use unicode_normalization::UnicodeNormalization;
 
 /// A search term compiled once at query-parse time, so per-task matching never
 /// re-lowercases it or re-scans it against the lexicon.
@@ -110,7 +111,7 @@ enum SearchExpr {
 
 pub struct Query {
     expr: SearchExpr,
-    /// Lowercased collection name per href, used by the `col:` filter.
+    /// Accent-folded collection name per href, used by the `col:` filter.
     col_names: std::collections::HashMap<String, String>,
     /// Whether the query contains a `-` (NOT) operator anywhere. Callers use
     /// this to decide whether subtree expansion must respect per-task matches
@@ -118,9 +119,43 @@ pub struct Query {
     has_negation: bool,
 }
 
+/// Build a regex fragment for one search-term character that also matches
+/// every character folding to the same accent-stripped letter, so highlighting
+/// follows accent-insensitive matches (searching "melodie" highlights
+/// "Mélodie", and vice versa).
+fn highlight_char_pattern(c: char, cache: &mut std::collections::HashMap<char, String>) -> String {
+    if let Some(p) = cache.get(&c) {
+        return p.clone();
+    }
+    let folded = fold_accents(&c.to_string());
+    let mut variants: Vec<char> = vec![c];
+    if folded.chars().count() == 1 {
+        // Scan ASCII + precomposed Latin ranges for characters folding to the
+        // same letter (the pattern is compiled with (?i), so case is covered).
+        for x in ('\u{0041}'..='\u{024F}').chain('\u{1E00}'..='\u{1EFF}') {
+            if x != c && fold_accents(&x.to_string()) == folded {
+                variants.push(x);
+            }
+        }
+    }
+    let pattern = if variants.len() <= 1 {
+        regex::escape(&c.to_string())
+    } else {
+        let mut class = String::from("[");
+        for v in variants {
+            class.push_str(&regex::escape(&v.to_string()));
+        }
+        class.push(']');
+        class
+    };
+    cache.insert(c, pattern.clone());
+    pattern
+}
+
 pub fn extract_highlight_terms(query: &str) -> Vec<String> {
     let tokens = tokenize_query(query);
     let mut terms = Vec::new();
+    let mut char_cache = std::collections::HashMap::new();
     let lex_guard = crate::model::parser::LEXICON.read().unwrap();
     for t in tokens {
         if let Token::Text(s) = t {
@@ -163,8 +198,13 @@ pub fn extract_highlight_terms(query: &str) -> Vec<String> {
             }
 
             let clean_term = crate::model::parser::strip_quotes(clean_term);
-            if !clean_term.trim().is_empty() {
-                terms.push(regex::escape(clean_term.trim()));
+            let clean_term = clean_term.trim();
+            if !clean_term.is_empty() {
+                let mut pattern = String::new();
+                for c in clean_term.chars() {
+                    pattern.push_str(&highlight_char_pattern(c, &mut char_cache));
+                }
+                terms.push(pattern);
             }
         }
     }
@@ -183,7 +223,7 @@ impl Query {
         let has_negation = raw_has_negation(&raw);
         let col_names = calendars
             .iter()
-            .map(|c| (c.href.clone(), c.name.to_lowercase()))
+            .map(|c| (c.href.clone(), fold_accents(&c.name)))
             .collect();
         Self {
             expr: compile_expr(raw, lex),
@@ -405,6 +445,38 @@ impl Parser {
     }
 }
 
+/// Fold a string for case- and accent-insensitive comparison: lowercase, NFD
+/// decompose, drop combining marks, and map the few Latin letters that have
+/// no decomposition (ø→o, ß→ss, æ→ae, ...). So "melodie" matches "Mélodie"
+/// and "strasse" matches "Straße".
+pub fn fold_accents(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.to_lowercase().nfd() {
+        match c {
+            // Combining diacritical marks (incl. the extended combining blocks)
+            '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20F0}'
+            | '\u{FE20}'..='\u{FE2F}' => {}
+            // Latin letters without an NFD decomposition
+            'ø' => out.push('o'),
+            'đ' | 'ð' => out.push('d'),
+            'ł' => out.push('l'),
+            'ß' => out.push_str("ss"),
+            'æ' => out.push_str("ae"),
+            'œ' => out.push_str("oe"),
+            'þ' => out.push_str("th"),
+            'ħ' => out.push('h'),
+            'ŋ' => out.push('n'),
+            'ı' => out.push('i'),
+            'ŧ' => out.push('t'),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
     if needle_lower.is_empty() {
         return true;
@@ -422,7 +494,7 @@ pub fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
         }
         return false;
     }
-    haystack.to_lowercase().contains(needle_lower)
+    fold_accents(haystack).contains(&fold_accents(needle_lower))
 }
 
 pub fn starts_with_ignore_case(haystack: &str, prefix_lower: &str) -> bool {
@@ -437,7 +509,7 @@ pub fn starts_with_ignore_case(haystack: &str, prefix_lower: &str) -> bool {
         }
         return h[..p.len()].eq_ignore_ascii_case(p);
     }
-    haystack.to_lowercase().starts_with(prefix_lower)
+    fold_accents(haystack).starts_with(&fold_accents(prefix_lower))
 }
 
 /// Split a leading comparison operator (`<=`, `>=`, `<`, `>`) off `s`,
@@ -746,12 +818,12 @@ impl CompiledTerm {
 
         // --- Collection Filter (col:name) ---
         if let Some(col_query) = &self.col_query {
-            // The name matches as a case-insensitive substring; the href only
-            // as an exact match. A substring href match would hit the account
-            // path shared by every remote collection (e.g. "trougnouf" inside
-            // /trougnouf/<uuid>/), so col:<account> would match everything.
-            let href_match = task.calendar_href.to_lowercase().trim_end_matches('/')
-                == col_query.trim_end_matches('/');
+            // The name matches as a case- and accent-insensitive substring; the
+            // href only as an exact match. A substring href match would hit the
+            // account path shared by every remote collection (e.g. "trougnouf"
+            // inside /trougnouf/<uuid>/), so col:<account> would match everything.
+            let href_match = fold_accents(&task.calendar_href).trim_end_matches('/')
+                == fold_accents(col_query).trim_end_matches('/');
             let name_match = col_names
                 .get(&task.calendar_href)
                 .is_some_and(|name| contains_ignore_case(name, col_query));
@@ -1225,5 +1297,65 @@ mod tests {
         // "notes that aren't pages" via negation.
         assert!(note.matches_search_term("is:note -is:page", &store));
         assert!(!page.matches_search_term("is:note -is:page", &store));
+    }
+
+    #[test]
+    fn test_accent_insensitive_search() {
+        use crate::model::matcher::{contains_ignore_case, fold_accents, starts_with_ignore_case};
+
+        let store =
+            crate::store::TaskStore::new(std::sync::Arc::new(crate::context::TestContext::new()));
+        let aliases: HashMap<String, Vec<String>> = HashMap::new();
+        let mut t = Task::new("Test", &aliases, None);
+        t.summary = "Mélodie du bonheur".to_string();
+        t.description = "Composer une œuvre, boire un café".to_string();
+        t.categories.push("música".to_string());
+        t.locations.push("Café Central".to_string());
+
+        // Unaccented query finds accented text, and vice versa
+        assert!(t.matches_search_term("melodie", &store));
+        assert!(t.matches_search_term("MÉLODIE", &store));
+        assert!(t.matches_search_term("melodie du bonheur", &store));
+        assert!(t.matches_search_term("\"mélodie du bonheur\"", &store));
+        assert!(t.matches_search_term("\"melodie du bonheur\"", &store));
+        assert!(t.matches_search_term("bonheur -melange", &store));
+        assert!(!t.matches_search_term("melange", &store));
+
+        // Non-decomposable letters: œ→oe, ß→ss, ø→o
+        assert!(t.matches_search_term("oeuvre", &store));
+        assert!(t.matches_search_term("œuvre", &store));
+        assert!(contains_ignore_case("Straße", "STRASSE"));
+        assert!(contains_ignore_case("smørrebrød", "smorrebrod"));
+        assert!(starts_with_ignore_case("Élégie", "ele"));
+        assert!(starts_with_ignore_case("Œuvre", "oeu"));
+        assert!(!contains_ignore_case("cafe", "cafeteria"));
+
+        // Tag and location filters fold accents too
+        assert!(t.matches_search_term("#musica", &store));
+        assert!(t.matches_search_term("#música", &store));
+        assert!(t.matches_search_term("@@cafe", &store));
+        assert!(t.matches_search_term("loc:café", &store));
+
+        // Fold helper itself
+        assert_eq!(fold_accents("Mélodie ÉÀÇ"), "melodie eac");
+        assert_eq!(fold_accents("æsop's fables"), "aesop's fables");
+    }
+
+    #[test]
+    fn test_highlight_terms_match_accents() {
+        let terms = super::extract_highlight_terms("melodie");
+        assert_eq!(terms.len(), 1);
+        let pattern = format!("(?i)({})", terms.join("|"));
+        let re = regex::Regex::new(&pattern).unwrap();
+        // Highlight follows the accent-insensitive match, in both directions
+        assert!(re.is_match("Mélodie du bonheur"));
+        assert!(re.is_match("une MELODIE ici"));
+        assert!(!re.is_match("mélange"));
+
+        // Accented query highlights unaccented text too
+        let terms = super::extract_highlight_terms("mélodie");
+        let re = regex::Regex::new(&format!("(?i)({})", terms.join("|"))).unwrap();
+        assert!(re.is_match("Melodie"));
+        assert!(re.is_match("MÉLODIE"));
     }
 }

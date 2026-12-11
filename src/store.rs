@@ -1477,7 +1477,8 @@ impl TaskStore {
         let mut keyed: Vec<(String, String, String, bool)> = matches
             .into_iter()
             .map(|(uid, summary, href)| {
-                let starts = summary.to_lowercase().starts_with(&target_summary);
+                let starts =
+                    crate::model::matcher::starts_with_ignore_case(&summary, &target_summary);
                 (uid, summary, href, starts)
             })
             .collect();

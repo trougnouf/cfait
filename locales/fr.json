@@ -520,7 +520,7 @@
     "help_search_filter_state": "Filtrer par état",
     "help_search_is_ready": "Mode travail - tâches réalisables",
     "help_search_has_fields": "Possède le champ indiqué (url, desc, rappel, échéance, début, dép, passé, sous-tâches, parent)",
-    "help_search_matches": "Correspondance titre ou description",
+    "help_search_matches": "Correspond au titre ou à la description (casse et accents ignorés)",
     "help_search_operators": "Opérateurs de comparaison",
     "help_section_navigation": "Navigation & général",
     "help_shortcut_action_context_menu": "Menu d'actions / contextuel",
