@@ -2278,7 +2278,9 @@ fun HomeScreen(
                                                 journalWikiTitle = page.title
                                                 // Opened a page from the sidebar; get out of its way.
                                                 scope.launch { drawerState.close() }
-                                            } else {
+                                            } else if (!page.isContext) {
+                                                // Section headers ("Pages", "Timeline", ...) toggle via
+                                                // expanded-tags; context rows are not collapsible (like the TUI).
                                                 onToggleCollapse(page.uid)
                                             }
                                         }
@@ -2612,9 +2614,12 @@ fun HomeScreen(
                             )
                         }
                     } else {
+                        // Same semantics as the desktop GUI: spinner while syncing,
+                        // amber SYNC_OFF when changes are merely queued, red SYNC_ALERT
+                        // only on an actual sync failure, plain REFRESH when synced.
                         val (icon, iconColor) = when {
-                            localHasUnsynced -> Pair(NfIcons.SYNC_ALERT, Color(0xFFEB0000))
-                            lastSyncFailed -> Pair(NfIcons.SYNC_OFF, Color(0xFFFFB300))
+                            lastSyncFailed || syncErrorDetail != null -> Pair(NfIcons.SYNC_ALERT, Color(0xFFEB0000))
+                            localHasUnsynced -> Pair(NfIcons.SYNC_OFF, Color(0xFFFFB300))
                             else -> Pair(NfIcons.REFRESH, MaterialTheme.colorScheme.onSurface)
                         }
                         // Tap to sync; long-press to see why the last sync failed

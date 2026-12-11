@@ -456,6 +456,9 @@ pub struct MobileJournalPage {
     pub has_children: bool,
     pub is_expanded: bool,
     pub is_task: bool,
+    /// Dimmed ancestor context row (a regular task a page is parented to).
+    /// Context rows are not collapsible, same as in the TUI.
+    pub is_context: bool,
     pub calendar_href: String,
     /// The page's parent, if any — a sub-page carries the page (or task) it
     /// is nested under, which is what the promote action removes.
@@ -3109,6 +3112,7 @@ impl CfaitMobile {
                     has_children: p.has_children,
                     is_expanded: p.is_expanded,
                     is_task: p.is_task,
+                    is_context: p.is_context,
                     calendar_href: p.calendar_href,
                     parent_uid,
                 }

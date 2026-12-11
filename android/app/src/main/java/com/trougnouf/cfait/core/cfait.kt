@@ -6028,6 +6028,11 @@ data class MobileJournalPage(
     var `hasChildren`: kotlin.Boolean,
     var `isExpanded`: kotlin.Boolean,
     var `isTask`: kotlin.Boolean,
+    /**
+     * Dimmed ancestor context row (a regular task a page is parented to).
+     * Context rows are not collapsible, same as in the TUI.
+     */
+    var `isContext`: kotlin.Boolean,
     var `calendarHref`: kotlin.String,
     /**
      * The page's parent, if any — a sub-page carries the page (or task) it
@@ -6050,6 +6055,7 @@ public object FfiConverterTypeMobileJournalPage : FfiConverterRustBuffer<MobileJ
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -6062,6 +6068,7 @@ public object FfiConverterTypeMobileJournalPage : FfiConverterRustBuffer<MobileJ
                 FfiConverterBoolean.allocationSize(value.`hasChildren`) +
                 FfiConverterBoolean.allocationSize(value.`isExpanded`) +
                 FfiConverterBoolean.allocationSize(value.`isTask`) +
+                FfiConverterBoolean.allocationSize(value.`isContext`) +
                 FfiConverterString.allocationSize(value.`calendarHref`) +
                 FfiConverterOptionalString.allocationSize(value.`parentUid`)
         )
@@ -6076,6 +6083,7 @@ public object FfiConverterTypeMobileJournalPage : FfiConverterRustBuffer<MobileJ
         FfiConverterBoolean.write(value.`hasChildren`, buf)
         FfiConverterBoolean.write(value.`isExpanded`, buf)
         FfiConverterBoolean.write(value.`isTask`, buf)
+        FfiConverterBoolean.write(value.`isContext`, buf)
         FfiConverterString.write(value.`calendarHref`, buf)
         FfiConverterOptionalString.write(value.`parentUid`, buf)
     }
