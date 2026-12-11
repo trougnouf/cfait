@@ -271,7 +271,7 @@ class TaskListWidgetConfigActivity : ComponentActivity() {
 
                         Button(
                             onClick = {
-                                val max = maxTasksState.text.toString().toIntOrNull()?.coerceIn(1, 20) ?: 8
+                                val max = maxTasksState.text.toString().toIntOrNull()?.coerceIn(1, MAX_TASKS_LIMIT) ?: 8
                                 val bgColor = bgColors.getOrElse(bgColorIndex) { bgColors.first() }.first
                                 val bgColorArgb = (bgColor.copy(alpha = bgOpacity)).toArgb()
                                 prefs.edit()
@@ -326,6 +326,8 @@ class TaskListWidgetConfigActivity : ComponentActivity() {
         const val KEY_CUSTOM_TITLE = "custom_title"
         const val KEY_HIDE_CHECKED = "hide_checked"
         const val KEY_MAX_TASKS = "max_tasks"
+        /** Upper bound for the max-tasks setting; the widget chunks rows to stay within Glance's 10-child container limit. */
+        const val MAX_TASKS_LIMIT = 20
         const val KEY_BG_COLOR = "bg_color"
         const val KEY_BG_COLOR_INDEX = "bg_color_index"
         const val KEY_BG_OPACITY = "bg_opacity"

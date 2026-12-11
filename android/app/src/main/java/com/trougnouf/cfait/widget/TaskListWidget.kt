@@ -72,6 +72,9 @@ internal val TaskUidKey = ActionParameters.Key<String>("task_uid")
 /** State key used to force widget recomposition after in-widget actions or config changes. */
 internal val RefreshTickKey = longPreferencesKey("refresh_tick")
 
+/** Glance throws when a Column/Row has more than 10 children. */
+internal const val GLANCE_MAX_CHILDREN = 10
+
 private val boldDoubleStar = Regex("""\*\*(.+?)\*\*""")
 private val boldDoubleUnder = Regex("""__(.+?)__""")
 private val strikeTilde = Regex("""~~(.+?)~~""")
@@ -138,6 +141,7 @@ class TaskListWidget : GlanceAppWidget() {
             val calHref = prefs.getString(TaskListWidgetConfigActivity.KEY_CALENDAR_HREF + suffix, "") ?: ""
             val customTitle = prefs.getString(TaskListWidgetConfigActivity.KEY_CUSTOM_TITLE + suffix, "") ?: ""
             val maxTasks = prefs.getInt(TaskListWidgetConfigActivity.KEY_MAX_TASKS + suffix, 8)
+                .coerceIn(1, TaskListWidgetConfigActivity.MAX_TASKS_LIMIT)
             val hideChecked = prefs.getBoolean(TaskListWidgetConfigActivity.KEY_HIDE_CHECKED + suffix, false)
             val bgColorInt = prefs.getInt(TaskListWidgetConfigActivity.KEY_BG_COLOR + suffix, 0x80000000.toInt())
             val respectCollapse = prefs.getBoolean(TaskListWidgetConfigActivity.KEY_RESPECT_COLLAPSE + suffix, true)
@@ -300,8 +304,15 @@ class TaskListWidget : GlanceAppWidget() {
                             )
                         )
                     } else {
-                        vd.tasks.take(maxTasks).forEach { task ->
-                            TaskRow(task, textColor, calColorMap[task.calendarHref] ?: Color.Gray)
+                        // The outer Column already holds the header and spacer,
+                        // and Glance containers accept at most 10 children, so
+                        // split the rows into nested Columns of at most 10.
+                        vd.tasks.take(maxTasks).chunked(GLANCE_MAX_CHILDREN).forEach { chunk ->
+                            Column {
+                                chunk.forEach { task ->
+                                    TaskRow(task, textColor, calColorMap[task.calendarHref] ?: Color.Gray)
+                                }
+                            }
                         }
                     }
                 }

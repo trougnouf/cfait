@@ -249,7 +249,7 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
 
                         Button(
                             onClick = {
-                                val max = maxLinesState.text.toString().toIntOrNull()?.coerceIn(1, 20) ?: 6
+                                val max = maxLinesState.text.toString().toIntOrNull()?.coerceIn(1, MAX_LINES_LIMIT) ?: 6
                                 val bgColor = bgColors.getOrElse(bgColorIndex) { bgColors.first() }.first
                                 val bgColorArgb = (bgColor.copy(alpha = bgOpacity)).toArgb()
                                 prefs.edit()
@@ -300,6 +300,8 @@ class TodayNoteWidgetConfigActivity : ComponentActivity() {
         const val KEY_SHOWN = "today_note_shown"
         const val KEY_SHOW_ENTRIES = "today_note_show_entries"
         const val KEY_MAX_LINES = "today_note_max_lines"
+        /** Upper bound for the max-lines setting; the widget chunks lines to stay within Glance's 10-child container limit. */
+        const val MAX_LINES_LIMIT = 20
         const val KEY_BG_COLOR = "today_note_bg_color"
         const val KEY_BG_COLOR_INDEX = "today_note_bg_color_index"
         const val KEY_BG_OPACITY = "today_note_bg_opacity"

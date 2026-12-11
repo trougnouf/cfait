@@ -156,6 +156,7 @@ class TodayNoteWidget : GlanceAppWidget() {
             val alwaysShown = stringSetPref(context, TodayNoteWidgetConfigActivity.KEY_SHOWN, suffix)
             val showEntries = prefs.getBoolean(TodayNoteWidgetConfigActivity.KEY_SHOW_ENTRIES + suffix, true)
             val maxLines = prefs.getInt(TodayNoteWidgetConfigActivity.KEY_MAX_LINES + suffix, 6)
+                .coerceIn(1, TodayNoteWidgetConfigActivity.MAX_LINES_LIMIT)
             val bgColor = Color(prefs.getInt(TodayNoteWidgetConfigActivity.KEY_BG_COLOR + suffix, 0x80000000.toInt()))
 
             var notes by remember { mutableStateOf<List<MobileTodayNote>?>(null) }
@@ -350,15 +351,21 @@ class TodayNoteWidget : GlanceAppWidget() {
                                     .map { stripMarkdown(it.trimEnd()) }
                                     .take(maxLines)
                                 if (lines.any { it.isNotBlank() }) {
-                                    lines.forEach { line ->
-                                        Text(
-                                            text = line.ifBlank { " " },
-                                            maxLines = 1,
-                                            style = TextStyle(
-                                                fontSize = 13.sp,
-                                                color = ColorProvider(textColor)
-                                            )
-                                        )
+                                    // Glance containers accept at most 10 children,
+                                    // so split the lines into nested Columns of at most 10.
+                                    lines.chunked(GLANCE_MAX_CHILDREN).forEach { chunk ->
+                                        Column {
+                                            chunk.forEach { line ->
+                                                Text(
+                                                    text = line.ifBlank { " " },
+                                                    maxLines = 1,
+                                                    style = TextStyle(
+                                                        fontSize = 13.sp,
+                                                        color = ColorProvider(textColor)
+                                                    )
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             } else if (entry != null) {
