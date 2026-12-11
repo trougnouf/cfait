@@ -647,12 +647,13 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
 
     let mut stack_children: Vec<Element<'_, Message>> = vec![base_content];
 
-    // Confetti celebration for completed tasks (per-device setting).
+    // Confetti celebration for completed tasks (per-device setting). Not
+    // wrapped in `opaque`, so clicks pass through to the widgets underneath.
     if let Some(confetti) = app.confetti.clone() {
         let burst = iced::widget::canvas(crate::gui::confetti::ConfettiProgram { confetti })
             .width(Length::Fill)
             .height(Length::Fill);
-        stack_children.push(iced::widget::opaque(burst));
+        stack_children.push(burst.into());
     }
 
     if app.ics_import_dialog_open {
