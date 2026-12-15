@@ -78,6 +78,162 @@
   </requires>
 
   <releases>
+    <release version="1.2.2" date="2026-12-15">
+      <description>
+        <p>Features:</p>
+        <ul>
+          <li>(search) Add col: filter to match tasks by collection name or href</li>
+          <li>(tui) Make the journal calendar its own focusable pane</li>
+          <li>(journal) Archive pages under completed tasks and via is:archived</li>
+          <li>(journal) Promote sub-pages from the journal tab in all clients</li>
+          <li>(snooze) Accept clock times like 16:20 or 4:20pm in the snooze bar of all clients</li>
+          <li>(config) Keep config password when keyring unreachable, add password_command</li>
+          <li>(gui) Indent and outdent the whole selection with tab in the list editors</li>
+          <li>Support wiki links as literal task titles via the \[[...]] escape</li>
+          <li>Manual task sorting with is:manual and Alt+Up/Down sibling moves ( https://github.com/trougnouf/cfait/issues/49 )</li>
+          <li>Dim future-start task rows behind dim_future_tasks setting ( https://git.disroot.org/trougnouf/cfait/issues/21 )</li>
+          <li>(sync) Pick the settings carrier component from the collection's supported set (https://github.com/trougnouf/cfait/issues/122)</li>
+          <li>(recurrence) Show past-due recurring tasks at their next occurrence</li>
+          <li>(recurrence) Show past-due recurring tasks at their next occurrence</li>
+          <li>(model) Autocomplete is: in the task input (suggested by abrifq)</li>
+          <li>(auth) OIDC/OAuth2 login support (issue #118)</li>
+          <li>(cli) Cfait import --with-timestamps, show created/modified (requested by wunter8)</li>
+          <li>(search) Has:* presence filters and search-bar autocomplete</li>
+          <li>(tui) Show the reminder popup's keys in a 'Reminder Actions' footer</li>
+          <li>(recurrence) Add "End recurrence" action that stops a series at UNTIL=today and marks the master done</li>
+          <li>(reminders) Location reminders (rem:@@loc[:leave][:Nm]) via system geofences, foreground-only on Play builds</li>
+          <li>(gui,android) Visual feedback when copying the app version ( https://git.disroot.org/trougnouf/cfait/issues/30 )</li>
+          <li>(reminders) Resolve location coordinates from alias geo: values and rem:geo:lat,lon ( https://git.disroot.org/trougnouf/cfait/issues/26 )</li>
+          <li>(reminders) Autocomplete rem:@@place modifiers and add Android picker sheet</li>
+          <li>(android) Move location reminder settings to advanced, note Play background limits, and prompt for location permission when a rem:@@ reminder is added</li>
+          <li>(android) Add today's note home-screen widget with collection switcher and always-on collections</li>
+          <li>(android) Rework today's note widget setup UI and header collection buttons</li>
+          <li>(android) Today's note widget: per-collection header buttons, app ordering, real collection colors</li>
+          <li>(android) Today's note widget opens without creating an empty note and refreshes after journal edits</li>
+          <li>(android) Show persisted sync errors in-app (long-press sync icon) and mirror worker failures into cfait.log</li>
+          <li>(tui) Render the Catppuccin themes with the official palette</li>
+          <li>(release) Auto-bump the Homebrew formula tag in prepare_release.py</li>
+          <li>(search) Accent-insensitive matching</li>
+        </ul>
+        <p>Bug Fixes:</p>
+        <ul>
+          <li>(gui) Draw caret at the styled position after pasting stylized text (https://git.disroot.org/trougnouf/cfait/issues/24)</li>
+          <li>(tui) Size the journal sidebar to fit the full month calendar (https://github.com/trougnouf/cfait/issues/109)</li>
+          <li>(gui) Track and restore the maximized state so a maximized window re-opens maximized (https://git.disroot.org/trougnouf/cfait/issues/20)</li>
+          <li>(tui) Make the alarm popup dismissable and show its key hints (https://codeberg.org/trougnouf/cfait/issues/103)</li>
+          <li>(parser) Reset page state on re-parse so deleting is:page unpages the task</li>
+          <li>(tui,gui) Don't show flat document previews as task list sub-items</li>
+          <li>(mobile) Don't show flat document previews as task list sub-items</li>
+          <li>(cli) Route import to the default calendar when no collection is given (https://github.com/trougnouf/cfait/issues/112)</li>
+          <li>(alarms) Stop snoozing from stacking reminders and conflict-copying tasks</li>
+          <li>(tui) Scroll open modals, not the task list, with the mouse wheel ( https://github.com/trougnouf/cfait/issues/114 )</li>
+          <li>(extractor) Stop shredding flat-doc prose that mentions is:* tokens or uid tags</li>
+          <li>(parser) Resolve snooze dates against the injected now, not the wall clock</li>
+          <li>(tui) Clip the edit input to the footer width so every character stays reachable on narrow terminals (https://github.com/trougnouf/cfait/issues/116)</li>
+          <li>(tui) Scroll the open reminder popup with the mouse wheel instead of the task list (https://github.com/trougnouf/cfait/issues/114)</li>
+          <li>(gui) Drop EDIT from the journal icon pool, the collision hid the has-entry indicator</li>
+          <li>(sync) Retry spurious 412s with If-Match: * instead of minting a conflict copy</li>
+          <li>(gui) Leave the caret after an applied suggestion and close the banner on chip click</li>
+          <li>(store) Bind [[wiki links]] to existing tasks instead of minting duplicates</li>
+          <li>(sync) LWW on carrier 412s and isolate carrier failures from the queue (https://github.com/trougnouf/cfait/issues/123)</li>
+          <li>(alarms) Dedupe same-moment alarms so doubled reminders fire once</li>
+          <li>(android) Draw widget checkboxes as tinted shapes; ☑/☐ glyphs render as purple emoji on many devices</li>
+          <li>(search) Match col: hrefs exactly and names by substring, so col:&lt;account&gt; no longer matches every remote collection</li>
+          <li>(alarms) Suppress alarms only for settings-disabled calendars (https://github.com/trougnouf/cfait/issues/121)</li>
+          <li>(search) Gate subtree expansion on search results when the query has a negation, so -#tag actually excludes children of a matched parent (https://github.com/trougnouf/cfait/issues/100)</li>
+          <li>(tui) Preserve tags, locations, archive flag and date anchor on the journal E edit line (reported by wunter8)</li>
+          <li>(tui) Journal tab e/E edit title and body like collections, and pages stop becoming notes when their smart string is re-parsed</li>
+          <li>(gui) Reserve space for focus arrow on long tags and locations</li>
+          <li>(gui) Refresh journal page list when a page title changes</li>
+          <li>(android) Collapse the journal sidebar when creating a new wiki page (reported by wunter8)</li>
+          <li>(android) Collapse the journal drawer on navigation and focus new page titles (reported by wunter8)</li>
+          <li>(tests) Adapt recurring_upcoming to rebuild_from_tasks' disabled_calendars arg</li>
+          <li>Emit DTSTART for recurring due-only tasks (RFC 5545) ( https://github.com/trougnouf/cfait/issues/124 )</li>
+          <li>(goals) Hide a done task's goal from the Goals tab</li>
+          <li>(tui) Don't leak a bare is:page token into the wiki page title (reported by wunter8)</li>
+          <li>(android) Invalidate widget state on sync so task lists refresh (https://codeberg.org/trougnouf/cfait/issues/108)</li>
+          <li>(gui) Skip config saves until the initial ConfigLoaded completes</li>
+          <li>(gui) Reload journal editor from store when re-entering the journal tab</li>
+          <li>(gui) Debounce journal page title saves and skip no-op updates</li>
+          <li>(store) Apply dep:/rel: removals when syncing a tree from markdown</li>
+          <li>(gui) End suggestion Tab cycle when the caret moves past the completed word (https://codeberg.org/trougnouf/cfait/issues/110)</li>
+          <li>(parser) Keep backslashes that escape nothing and escape them on serialize (https://codeberg.org/trougnouf/cfait/issues/111)</li>
+          <li>(gui) Don't run list commands on keys a focused text field didn't capture, e.g. AltGr+Space (https://codeberg.org/trougnouf/cfait/issues/112)</li>
+          <li>(alarms) Invalidate ringing reminders whose occurrence was completed on another device</li>
+          <li>(recurrence) Project a stale recurring task's start together with its due</li>
+          <li>(mobile) Don't hold the store lock during alarm rebuild; make dense RRULE projection O(1)</li>
+          <li>(android) Hide Trash collection on "show all" via toggleAllCalendars, matching the GUI/CLI</li>
+          <li>(gui) Show "End recurrence" in the right-click (full) context menu</li>
+          <li>(gui) Keep the context menu open during startup and refreshes</li>
+          <li>(android) Skip stale Weblate locale keys when generating strings.xml</li>
+          <li>(client) Resolve user principal via path walk-up and well-known fallback so Nextcloud's 405 on the web root no longer forces offline mode ( https://git.disroot.org/trougnouf/cfait/issues/35 )</li>
+          <li>(sort) Rank pure notes/journal pages below actionable tasks but above done (archived below done, pinned keeps rank 0)</li>
+          <li>(tools) Pass source path to uniffi 0.33 BindgenLoader::load_cis</li>
+          <li>(i18n) Complete fr locale and fix mistranslations (yank -&gt; retenir)</li>
+          <li>(android) Make auto theme follow system dark mode on ROMs that don't propagate uiMode ( https://git.disroot.org/trougnouf/cfait/issues/27 )</li>
+          <li>(gui) Auto-scroll the journal editor to keep the caret visible while typing</li>
+          <li>(tags) Sort tag/location aggregates segment-wise so subtags stay under their own parent</li>
+          <li>(sort) Acknowledged (dismissed) alarms no longer affect rank of future-start tasks</li>
+          <li>(gui) Task menu now shows Show Details' action's shortcut</li>
+          <li>(tui) Light-theme color correctness</li>
+          <li>(color) Darken the light-theme priority ramp to meet WCAG AA</li>
+          <li>(gui) Readable blocked task text and badge on light themes</li>
+          <li>(android) Sync icon shows amber SYNC_OFF for queued changes and red SYNC_ALERT only on recorded sync errors (long-press for details); journal context rows no longer dispatch tag-collapse</li>
+          <li>(gui) Let clicks pass through the confetti overlay (drop opaque wrapper that captured all mouse presses during the burst)</li>
+          <li>(gui) Creating more child tasks with the lock now gets the correct initial text</li>
+          <li>(widget) Chunk Glance containers to respect the 10-child limit ( https://git.disroot.org/trougnouf/cfait/issues/38 )</li>
+        </ul>
+        <p>Other:</p>
+        <ul>
+          <li>(tui) Translate 'Reminder Actions' footer title (de/es/fr) and fix SPECS.md wording</li>
+          <li>Add Homebrew formula and macOS installation instructions</li>
+        </ul>
+        <p>Refactor:</p>
+        <ul>
+          <li>(model) Journals are never notes — is:note is notes-only and pages need no note flag</li>
+          <li>(tui) Introduce a semantic color palette</li>
+          <li>(tui) Move the Catppuccin data into palette/catppuccin.rs</li>
+          <li>Unify child-task prefill in Task::initial_child_input</li>
+        </ul>
+        <p>Documentation:</p>
+        <ul>
+          <li>Align the CONTRIBUTING test command with CI (no --all-targets)</li>
+          <li>Specify the shared snooze target grammar (clock time, duration, minutes, date)</li>
+          <li>Clarify that only the TUI move self-heals is:manual in the manual-sort rule</li>
+          <li>Drop short issue reference and clarify rank 7 wording in SPECS</li>
+          <li>(specs) Document OIDC/OAuth2 login support (https://github.com/trougnouf/cfait/issues/118)</li>
+          <li>(specs) Document the GUI auth settings; Android device flow is API-only for now</li>
+          <li>(specs) Document the GUI authentication settings section</li>
+          <li>Describe the TUI palette in SPECS and the config template</li>
+        </ul>
+        <p>Testing:</p>
+        <ul>
+          <li>Make daily recurrence test DST-transition robust</li>
+          <li>Fix stale is: suggestion expectation and apply rustfmt</li>
+          <li>(gui) Cover text-editor selection before the layout pass after a paste</li>
+          <li>(gui) Adjust caret regression tests to the non-breaking iced backport</li>
+        </ul>
+        <p>Miscellaneous Tasks:</p>
+        <ul>
+          <li>(i18n) Fix broken es tokens and document parser/search synonym limits</li>
+          <li>(locales) Remove orphaned help_metadata_flat from de and es</li>
+          <li>(tui) Grow the journal sidebar</li>
+          <li>Add CLI to issue template ( https://github.com/trougnouf/cfait/issues/111 )</li>
+          <li>Rename is:manual token to sort:manual ( https://github.com/trougnouf/cfait/issues/49 )</li>
+          <li>Android bindings, clippy</li>
+          <li>Update deps</li>
+          <li>Update Rust an dependencies</li>
+          <li>Clippy</li>
+          <li>(reminders) Bundle location eval inputs into LocationEval to satisfy clippy</li>
+          <li>Add commit-msg hook enforcing one-line commit messages</li>
+          <li>Keep commit-msg hook local-only</li>
+          <li>Regenerate Android bindings</li>
+          <li>Point iced patch at the non-breaking caret-layout fix (20c20f412)</li>
+          <li>Update Cargo.lock</li>
+          <li>Gate camino, isolang and uniffi_meta behind the features that use them</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-10-18">
       <description>
         <p>Features:</p>
