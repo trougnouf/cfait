@@ -34,7 +34,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// their box-drawn borders stay aligned. Without a table width, tui-markdown
 /// emits tables at their natural content width and the Paragraph's wrap slices
 /// them mid-cell, misaligning the borders.
-fn render_markdown(md: &str, width: u16) -> Text<'_> {
+pub(crate) fn render_markdown(md: &str, width: u16) -> Text<'_> {
     tui_markdown::from_str_with_options(md, &tui_markdown::Options::default().table_width(width))
 }
 
@@ -926,7 +926,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             .map(|c| c.name.clone())
             .unwrap_or_else(|| target_href.clone());
 
-        let (title, mut desc) = if let Some(uid) = &state.journal_editing_uid {
+        let (title, mut desc, media) = if let Some(uid) = &state.journal_editing_uid {
             let t = state.store.get_task_ref(uid);
             let untitled = rust_i18n::t!("untitled_page").to_string();
             let title = format!(
@@ -938,7 +938,10 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 uid,
                 &state.calendars,
             );
-            (title, md)
+            // Embedded images of the entry shown here; inline image lines are
+            // resolved against this map only (borrowed, payloads can be large).
+            let media = t.map(|t| &t.inline_media);
+            (title, md, media)
         } else {
             let entry = state
                 .store
@@ -954,6 +957,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 // gesture is Enter (opens the editor, creating the entry).
                 rust_i18n::t!("journal_no_notes_tui", name = target_name).to_string()
             };
+            let media = entry.map(|e| &e.inline_media);
             // A day's entry titled with something other than the date shows
             // that title in the header, like a page header shows its summary.
             let title = if let Some(e) = entry
@@ -975,7 +979,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     state.journal_date.format("%Y-%m-%d")
                 )
             };
-            (title, desc)
+            (title, desc, media)
         };
 
         let visible_cals = state.visible_journal_calendars();
@@ -1099,14 +1103,25 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             }
         }
 
-        let mut md_text = render_markdown(&desc, main_chunks[0].width.saturating_sub(2));
-
-        md_text.lines.insert(0, Line::from(""));
-        md_text.lines.insert(
-            0,
+        let inner_width = main_chunks[0].width.saturating_sub(2);
+        let no_media = std::collections::HashMap::new();
+        let media = media.unwrap_or(&no_media);
+        // Three fixed header lines (calendar bar, separator, blank line) are
+        // prepended to the body; the composer offsets the image rows for them.
+        let header = vec![
+            cal_line,
             Line::from(Span::styled("---", Style::default().fg(pal.muted))),
+            Line::from(""),
+        ];
+
+        let (md_text, image_slots, line_heights) = crate::tui::images::compose(
+            &desc,
+            inner_width,
+            state.show_images,
+            &media,
+            header,
+            &mut state.image_cache,
         );
-        md_text.lines.insert(0, cal_line);
 
         let p = Paragraph::new(md_text)
             .block(
@@ -1122,6 +1137,16 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             .wrap(Wrap { trim: true })
             .scroll((state.details_scroll, 0));
         f.render_widget(p, main_chunks[0]);
+
+        // Pictures are stamped after the text, with the same scroll offset.
+        crate::tui::images::render(
+            f,
+            main_chunks[0],
+            state.details_scroll,
+            &image_slots,
+            &line_heights,
+            &state.image_cache,
+        );
     }
 
     if state.sidebar_mode != SidebarMode::Journal {

@@ -337,6 +337,13 @@ Tasks tagged with `is:permanent` act as endless trackers. When checked off (Comp
 *   **Session Manager (`T`):** Popup to view/delete `WorkSession` records.
 *   **External Editor:** Pressing `E` launches `$VISUAL`/`$EDITOR` (suspending the TUI), falling back to the built-in modal if empty.
 
+#### 5.2.1. Inline Images in the Journal Body
+Images are drawn inline in the journal body pane (v1 scope: journal body only).
+*   **Syntax:** A line that consists *solely* of `![alt](target)` is an image. Anything else — text on the same line, or the same syntax inside a ``` / ~~~ fenced code block — stays markdown text. The alt text is used for the `[image: alt]` placeholder.
+*   **Accepted targets:** `![alt](cfait-media://UUID)` resolves the `data:` URI payload stored under `UUID` in the entry's `inline_media` map; `![alt](~/…/cfait/media/file.png)` (or the equivalent absolute path) must live inside `$XDG_DATA_HOME/cfait/media` (default `~/.local/share/cfait/media`), canonicalized and checked to stay under that directory, so `..`, symlink escapes and arbitrary paths such as `/tmp` or `/etc` are refused.
+*   **Local only (v1):** Remote URLs are never fetched; unsupported or undecodable targets degrade to the placeholder. Decoding is limited to 8192×8192 px and 64 MiB per image so a pathological file cannot freeze the UI.
+*   **Protocol support:** The terminal's graphics protocol (kitty, sixel, iTerm2, halfblocks) and font size are probed once at startup, and only when the environment suggests a graphics-capable terminal (`KITTY_WINDOW_ID`, `WEZTERM_PANE`/`WEZTERM_EXECUTABLE`, `KONSOLE_VERSION`, `TERM_PROGRAM` = kitty/iTerm.app/WezTerm/ghostty/rio/mintty, `LC_TERMINAL` = iTerm2, or `TERM` containing kitty/sixel/foot/mlterm/contour/yaft). Other terminals keep the text placeholder and are never queried (the query would block for up to 2s and can leave a worker that later disables raw mode). Turn the feature off entirely with `show_images = false`.
+
 ### 5.3. Mobile Interface (Android)
 *Powered by Jetpack Compose. Touch-optimized.*
 *   **Layout:** 
@@ -474,6 +481,7 @@ All persistent state and settings live here. Unrecognized TOML keys must not be 
 *   `dim_future_tasks`: Boolean (per-device, never synced). Dims the whole row (title, tags, date) of tasks whose start is in the future, in the TUI, GUI and Android.
 *   `celebrate_completions`: Boolean (per-device, never synced). Celebrate completing a task: a confetti burst in the GUI, confetti plus a `Confirm` haptic on Android, and a terminal bell in the TUI. Celebrations trigger only on user-initiated completions (never on completions arriving via sync or undo).
 *   `show_inline_descriptions`: Boolean. Previews up to 3 lines of the description in the list.
+*   `show_images`: Boolean, default `true` (per-device, never synced). Draws inline images in the TUI journal body; `false` renders them as `[image: alt]` placeholders (see 5.2.1).
 *   `ui_scale`: Float (0.5-3.0). Global zoom.
 *   `theme`: Enum (RustyDark, Light, Dracula, Nord, Catppuccin variants, etc.). Tag colors are derived deterministically from the tag name and adapt to the theme's light/dark variant: on light themes the color is darkened (with a luminance cap so bright hues like yellow, green and cyan stay readable), so the same tag keeps its hue but stays legible on light backgrounds. TUI colors go through a semantic palette (`src/tui/palette/`): the four Catppuccin variants render with the official palette values — Latte accents whose contrast against the light base falls below WCAG AA are darkened along the same hue — while other themes keep generic dark (ANSI) / light (RGB) values. Completed rows fade toward the theme's background color rather than toward black, so they recede on light themes too. The priority color ramp likewise darkens its light-theme values until each priority clears WCAG AA contrast on light backgrounds.
 *   `language`: String (`en`, `fr`). None = system locale.
