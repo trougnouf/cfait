@@ -59,9 +59,10 @@ use rustls_native_certs;
 use tower_layer::Layer;
 
 // Re-exports used elsewhere in the crate
-pub const GET_CTAG: PropertyName = PropertyName::new("http://calendarserver.org/ns/", "getctag");
+pub const GET_CTAG: PropertyName =
+    PropertyName::from_static("http://calendarserver.org/ns/", "getctag");
 pub const APPLE_COLOR: PropertyName =
-    PropertyName::new("http://apple.com/ns/ical/", "calendar-color");
+    PropertyName::from_static("http://apple.com/ns/ical/", "calendar-color");
 
 use crate::client::FollowRedirectLayer;
 use crate::client::FollowRedirectService;
@@ -464,7 +465,10 @@ impl RustyClient {
         insecure: bool,
     ) -> anyhow::Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>>
     {
-        let tls_config_builder = rustls::ClientConfig::builder();
+        let tls_config_builder = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?;
         let builder_with_roots = if insecure {
             tls_config_builder
                 .dangerous()
@@ -1079,7 +1083,8 @@ impl RustyClient {
         calendar_href: &str,
     ) -> anyhow::Result<(Vec<String>, bool)> {
         if let Some(_client) = &self.client {
-            let privilege_set_prop = PropertyName::new("DAV:", "current-user-privilege-set");
+            let privilege_set_prop =
+                PropertyName::from_static("DAV:", "current-user-privilege-set");
             let req = Propfind::new(calendar_href)
                 .with_properties(&[
                     &names::SUPPORTED_CALENDAR_COMPONENT_SET,
