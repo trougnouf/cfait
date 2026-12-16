@@ -5757,7 +5757,12 @@ impl TaskStore {
                     }
                 }
 
-                if let Some(bc) = best_child_opt {
+                // Pinning is an explicit override (rank 0): a pinned item
+                // keeps its own sort key, children's ranks must not lift it
+                // back down — notably pinned notes with subtasks.
+                if let Some(bc) = best_child_opt
+                    && !t.pinned
+                {
                     if t.is_note_like() || t.is_search_context {
                         best_sort.rank = bc.0.rank;
                         best_sort.prio = bc.0.prio;

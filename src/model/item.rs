@@ -1183,7 +1183,8 @@ impl Task {
         // never sort above an actionable task, so they always rank with the
         // completed items (8) — regardless of priority or dates. Rank
         // propagation from an actionable child can still lift a note-like
-        // parent afterwards (see the propagation resolver in store).
+        // parent afterwards (see the propagation resolver in store), except
+        // when the parent is pinned, which keeps rank 0.
         if self.is_note_like() {
             return 8;
         }
