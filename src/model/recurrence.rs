@@ -342,15 +342,17 @@ impl RecurrenceEngine {
     /// in the past must not be treated as "started" — its start and due are
     /// projected as a pair, so ranking/readiness and the displayed dates stay
     /// consistent. Keyed off the stored due when one exists (an ongoing task
-    /// whose start is past but due is future must stay "started"); start-only
-    /// recurring tasks key off the start itself.
+    /// whose start is past but due is future must stay "started"). A
+    /// start-only recurring task has no due that could be stale: once its
+    /// start has passed the occurrence is ongoing, so the stored start is
+    /// always kept and the task stays "started" (and `is:ready`) until
+    /// completed.
     pub fn projected_dtstart(task: &Task, now: DateTime<Utc>) -> Option<DateType> {
         let start = task.dtstart.as_ref()?;
-        let occurrence_past = match task.due.as_ref() {
-            Some(due) => due.to_comparison_time() < now,
-            None => start.to_start_comparison_time() < now,
+        let Some(due) = task.due.as_ref() else {
+            return Some(start.clone());
         };
-        if task.rrule.is_none() || !occurrence_past {
+        if task.rrule.is_none() || due.to_comparison_time() >= now {
             return Some(start.clone());
         }
         Self::next_occurrence(task)

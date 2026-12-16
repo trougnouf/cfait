@@ -464,6 +464,145 @@ fn fast_path_respects_exdates() {
     );
 }
 
+/// Regression test for https://github.com/trougnouf/cfait/issues/133
+/// `projected_dtstart` must not project a start-only recurring task: with no
+/// due date there is nothing stale about the occurrence, so once the start
+/// has passed the task is ongoing ("started"), not starting in the future.
+#[test]
+fn projected_dtstart_keeps_stored_start_for_start_only_recurring() {
+    let aliases = HashMap::new();
+    let now = Utc::now();
+
+    // Past all-day start (what `^<date>` parses to), weekly, no due.
+    let mut task = Task::new(
+        &format!(
+            "do the laundry ^{}",
+            (now.date_naive() - chrono::Duration::days(3)).format("%Y-%m-%d")
+        ),
+        &aliases,
+        None,
+    );
+    task.rrule = Some("FREQ=WEEKLY".to_string());
+    let stored_start = task.dtstart.clone().expect("start parsed");
+    assert!(stored_start.to_start_comparison_time() < now);
+    assert_eq!(
+        RecurrenceEngine::projected_dtstart(&task, now),
+        Some(stored_start.clone()),
+        "a past start must stay past, not be projected to the next occurrence"
+    );
+    assert!(
+        RecurrenceEngine::projected_dtstart(&task, now)
+            .unwrap()
+            .to_start_comparison_time()
+            <= now,
+        "so the task is not treated as starting in the future"
+    );
+
+    // Start date of today also counts as started (all-day snaps to 00:00).
+    let mut today = Task::new(
+        &format!(
+            "check the tire pressure ^{}",
+            now.date_naive().format("%Y-%m-%d")
+        ),
+        &aliases,
+        None,
+    );
+    today.rrule = Some("FREQ=WEEKLY".to_string());
+    let today_start = today.dtstart.clone().unwrap();
+    assert_eq!(
+        RecurrenceEngine::projected_dtstart(&today, now),
+        Some(today_start)
+    );
+
+    // A future start is still returned unchanged (and still hides the task
+    // from is:ready via is_future_start).
+    let mut future = Task::new(
+        &format!(
+            "prune the apple tree ^{}",
+            (now.date_naive() + chrono::Duration::days(10)).format("%Y-%m-%d")
+        ),
+        &aliases,
+        None,
+    );
+    future.rrule = Some("FREQ=WEEKLY".to_string());
+    let future_start = future.dtstart.clone().unwrap();
+    assert!(future_start.to_start_comparison_time() > now);
+    assert_eq!(
+        RecurrenceEngine::projected_dtstart(&future, now),
+        Some(future_start)
+    );
+}
+
+/// Regression test for https://github.com/trougnouf/cfait/issues/133
+/// A recurring task with only a past start date (e.g. `Laundry ^yesterday
+/// @weekly`) must show up under `is:ready`; a future start-only recurring
+/// task must stay hidden.
+#[test]
+fn start_only_recurring_with_past_start_is_ready() {
+    let aliases = HashMap::new();
+    let today = Utc::now().date_naive();
+
+    let mut past = Task::new(
+        &format!(
+            "do the laundry ^{}",
+            (today - chrono::Duration::days(2)).format("%Y-%m-%d")
+        ),
+        &aliases,
+        None,
+    );
+    past.rrule = Some("FREQ=WEEKLY".to_string()); // @weekly
+    past.calendar_href = "cal1".to_string();
+
+    let mut today_task = Task::new(
+        &format!("check the tire pressure ^{}", today.format("%Y-%m-%d")),
+        &aliases,
+        None,
+    );
+    today_task.rrule = Some("FREQ=WEEKLY".to_string());
+    today_task.calendar_href = "cal1".to_string();
+
+    let mut future = Task::new(
+        &format!(
+            "prune the apple tree ^{}",
+            (today + chrono::Duration::days(10)).format("%Y-%m-%d")
+        ),
+        &aliases,
+        None,
+    );
+    future.rrule = Some("FREQ=WEEKLY".to_string());
+    future.calendar_href = "cal1".to_string();
+
+    // Sanity: these are start-only recurring tasks.
+    for t in [&past, &today_task, &future] {
+        assert!(t.due.is_none());
+        assert_eq!(t.rrule.as_deref(), Some("FREQ=WEEKLY"));
+        assert!(t.dtstart.is_some());
+    }
+
+    let ctx = Arc::new(TestContext::new());
+    let mut store = TaskStore::new(ctx);
+    store.add_task(past);
+    store.add_task(today_task);
+    store.add_task(future);
+
+    let sets = FilterSets::default();
+    let options = make_options(&sets, "is:ready", true);
+    let items = store.filter(options).items;
+
+    assert!(
+        find_task(&items, "do the laundry").is_some(),
+        "a start-only recurring task with a past start must be is:ready"
+    );
+    assert!(
+        find_task(&items, "check the tire pressure").is_some(),
+        "a start-only recurring task starting today must be is:ready"
+    );
+    assert!(
+        find_task(&items, "prune the apple tree").is_none(),
+        "a start-only recurring task with a future start must stay hidden from is:ready"
+    );
+}
+
 /// A COUNT-bounded dense rule has no occurrence after now and must return
 /// None via the (bounded) iterative path.
 #[test]
