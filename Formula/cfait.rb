@@ -5,7 +5,7 @@ class Cfait < Formula
   # Git URL pinned by tag (no tarball sha256): the tag does not exist yet when
   # prepare_release.py runs as a cargo-release pre-release hook, and Homebrew
   # resolves the tag itself at install time.
-  url "https://github.com/trougnouf/cfait.git", using: :git, tag: "v1.2.2"
+  url "https://github.com/trougnouf/cfait.git", using: :git, tag: "v1.2.3"
   license "GPL-3.0-or-later"
   head "https://github.com/trougnouf/cfait.git", branch: "master"
 

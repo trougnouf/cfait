@@ -1,6 +1,12 @@
 # Changelog
 
-## [1.2.2] - 2026-12-15
+## [1.2.3] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- *(recurrence)* Don't project a start-only recurring task's start forward (https://github.com/trougnouf/cfait/issues/133)
+- *(sort)* Keep pinned rank 0 when propagating child ranks to a note (reported by wunter8)
+## [1.2.2] - 2026-12-16
 
 ### 🚀 Features
 
@@ -153,6 +159,7 @@
 - Point iced patch at the non-breaking caret-layout fix (20c20f412)
 - Update Cargo.lock
 - Gate camino, isolang and uniffi_meta behind the features that use them
+- *(ci)* Switch disroot release upload from tea to gt (arch renamed the tea package to gitea-cli)
 ## [1.2.1] - 2026-10-18
 
 ### 🚀 Features

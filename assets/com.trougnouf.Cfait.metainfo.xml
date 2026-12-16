@@ -78,6 +78,15 @@
   </requires>
 
   <releases>
+    <release version="1.2.3" date="2026-12-16">
+      <description>
+        <p>Bug Fixes:</p>
+        <ul>
+          <li>(recurrence) Don't project a start-only recurring task's start forward (https://github.com/trougnouf/cfait/issues/133)</li>
+          <li>(sort) Keep pinned rank 0 when propagating child ranks to a note (reported by wunter8)</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.2" date="2026-12-15">
       <description>
         <p>Features:</p>

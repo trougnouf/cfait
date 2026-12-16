@@ -1,0 +1,6 @@
+## [1.2.3] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- *(recurrence)* Don't project a start-only recurring task's start forward (https://github.com/trougnouf/cfait/issues/133)
+- *(sort)* Keep pinned rank 0 when propagating child ranks to a note (reported by wunter8)
