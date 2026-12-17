@@ -87,6 +87,10 @@ percent-encoding = "2.3"
 
 
 # --- TUI ONLY (Optional) ---
+# `unstable-rendered-line-info` exposes Paragraph::line_count, which the inline
+# image layout uses to map logical lines to wrapped screen rows. It is pinned by
+# Cargo.lock; if ratatui moves this API, the layout in src/tui/images.rs needs
+# revisiting.
 ratatui = { version = "0.30", optional = true, features = ["unstable-rendered-line-info"] }
 crossterm = { version = "0.29", optional = true }
 rpassword = { version = "7.5", optional = true }
