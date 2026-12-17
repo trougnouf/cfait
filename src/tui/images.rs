@@ -35,9 +35,9 @@ use ratatui::Frame;
 use ratatui::layout::{Rect, Size};
 use ratatui::text::{Line, Text};
 use ratatui::widgets::{Paragraph, Wrap};
-use ratatui_image::Resize;
-use ratatui_image::picker::Picker;
+use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::sliced::{SignedPosition, SlicedImage, SlicedProtocol};
+use ratatui_image::{FontSize, Resize};
 
 use crate::tui::view::render_markdown;
 
@@ -137,13 +137,18 @@ impl ImageCache {
     /// down the session we already put in raw mode. Such terminals get
     /// `None` and fall back to the text placeholder.
     pub fn detect() -> Self {
-        let picker = if terminal_supports_images() {
-            Picker::from_query_stdio().ok()
-        } else {
-            None
+        let Some(protocol) = advertised_protocol() else {
+            return Self::default();
         };
+        // No stdio query: it can block for two seconds and leaves a worker that
+        // calls `disable_raw_mode` when it finally answers, tearing down the
+        // session after the event loop started. The cell size is derived from
+        // the terminal's pixel geometry instead.
+        #[allow(deprecated)] // only font-size constructor that does not query stdio
+        let mut picker = Picker::from_fontsize(cell_size().unwrap_or(FontSize::new(10, 20)));
+        picker.set_protocol_type(protocol);
         Self {
-            picker,
+            picker: Some(picker),
             ..Self::default()
         }
     }
@@ -219,39 +224,51 @@ impl ImageCache {
     }
 }
 
-/// Terminals that, judged by their environment, speak kitty or sixel. Anything
-/// else skips the probe entirely (see [`ImageCache::detect`]).
-fn terminal_supports_images() -> bool {
+/// Graphics protocol advertised by the terminal's environment; `None` means
+/// the TUI keeps the text placeholder and never talks graphics.
+fn advertised_protocol() -> Option<ProtocolType> {
     fn env(name: &str) -> Option<String> {
         std::env::var(name).ok().filter(|value| !value.is_empty())
     }
 
+    let program = env("TERM_PROGRAM").map(|value| value.to_ascii_lowercase());
+    let term = env("TERM").map(|value| value.to_ascii_lowercase());
+
     if env("KITTY_WINDOW_ID").is_some()
-        || env("WEZTERM_PANE").is_some()
+        || term.as_deref().is_some_and(|term| term.contains("kitty"))
+        || program.as_deref() == Some("ghostty")
+    {
+        return Some(ProtocolType::Kitty);
+    }
+    if matches!(program.as_deref(), Some("iterm.app" | "mintty"))
+        || env("LC_TERMINAL").as_deref() == Some("iTerm2")
+    {
+        return Some(ProtocolType::Iterm2);
+    }
+    if env("WEZTERM_PANE").is_some()
         || env("WEZTERM_EXECUTABLE").is_some()
         || env("KONSOLE_VERSION").is_some()
-    {
-        return true;
-    }
-    if let Some(program) = env("TERM_PROGRAM") {
-        let program = program.to_ascii_lowercase();
-        if ["kitty", "iterm.app", "wezterm", "ghostty", "rio", "mintty"].contains(&program.as_str())
-        {
-            return true;
-        }
-    }
-    if env("LC_TERMINAL").as_deref() == Some("iTerm2") {
-        return true;
-    }
-    match env("TERM") {
-        Some(term) => {
-            let term = term.to_ascii_lowercase();
-            ["kitty", "sixel", "foot", "mlterm", "contour", "yaft"]
+        || term.as_deref().is_some_and(|term| {
+            ["sixel", "foot", "mlterm", "contour", "yaft"]
                 .iter()
                 .any(|name| term.contains(name))
-        }
-        None => false,
+        })
+    {
+        return Some(ProtocolType::Sixel);
     }
+    None
+}
+
+/// Character cell size in pixels, from the terminal's reported geometry.
+fn cell_size() -> Option<FontSize> {
+    let size = crossterm::terminal::window_size().ok()?;
+    if size.columns == 0 || size.rows == 0 || size.width == 0 || size.height == 0 {
+        return None;
+    }
+    Some(FontSize::new(
+        size.width / size.columns,
+        size.height / size.rows,
+    ))
 }
 
 /// Decoding limits: refuse absurd dimensions and cap the allocation so a
