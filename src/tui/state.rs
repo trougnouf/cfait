@@ -1196,6 +1196,12 @@ impl AppState {
                 self.refresh_filtered_view();
             }
             Focus::Main => {
+                // In journal mode the main pane *is* the body text: paging must
+                // scroll it. Resetting details_scroll here jumps to the top.
+                if self.sidebar_mode == SidebarMode::Journal {
+                    self.details_scroll = self.details_scroll.saturating_add(step as u16);
+                    return;
+                }
                 if !self.tasks.is_empty() {
                     let current = self.list_state.selected().unwrap_or(0);
                     self.list_state
@@ -1233,6 +1239,11 @@ impl AppState {
                 self.refresh_filtered_view();
             }
             Focus::Main => {
+                // Journal mode: paging scrolls the body, see jump_forward.
+                if self.sidebar_mode == SidebarMode::Journal {
+                    self.details_scroll = self.details_scroll.saturating_sub(step as u16);
+                    return;
+                }
                 if !self.tasks.is_empty() {
                     let current = self.list_state.selected().unwrap_or(0);
                     self.list_state.select(Some(current.saturating_sub(step)));
