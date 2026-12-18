@@ -257,8 +257,16 @@ fun HomeScreen(
         val filtered = calendars.filter { !it.isDisabled }
         filtered.filter { !it.isLocal } + filtered.filter { it.isLocal }
     }
-    val allHrefs = remember(enabledCals) { enabledCals.map { it.href }.toSet() }
-    val backendVisibleHrefs = remember(enabledCals) { enabledCals.filter { it.isVisible }.map { it.href }.toSet() }
+    // The "All" tab (and "show all") never includes the Trash collection unless
+    // Trash is the default calendar — matches toggleAllCalendars and the GUI/CLI.
+    // Trash stays in enabledCals so it remains listed and can be opened directly.
+    val excludeTrash = defaultCalHref != "local://trash"
+    val allHrefs = remember(enabledCals, excludeTrash) {
+        enabledCals.map { it.href }.filter { !excludeTrash || it != "local://trash" }.toSet()
+    }
+    val backendVisibleHrefs = remember(enabledCals, excludeTrash) {
+        enabledCals.filter { it.isVisible && (!excludeTrash || it.href != "local://trash") }.map { it.href }.toSet()
+    }
 
     var customHrefs by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     var customWriteTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1790,8 +1798,7 @@ fun HomeScreen(
                                                     api.setCalendarVisibility(cal.href, !cal.isVisible)
 
                                                     // Manually calculate the new visible set to update the Custom tab state
-                                                    val currentVisibleHrefs =
-                                                        enabledCals.filter { it.isVisible }.map { it.href }.toMutableSet()
+                                                    val currentVisibleHrefs = backendVisibleHrefs.toMutableSet()
                                                     if (isTogglingOn) {
                                                         currentVisibleHrefs.add(cal.href)
                                                     } else {
@@ -1854,9 +1861,7 @@ fun HomeScreen(
                                                     // Standard behavior (Already on ALL, CUSTOM, or clicking the focused collection)
                                                     if (!cal.isVisible) {
                                                         api.setCalendarVisibility(cal.href, true)
-                                                        val currentVisible =
-                                                            enabledCals.filter { it.isVisible }.map { it.href }
-                                                                .toMutableSet()
+                                                        val currentVisible = backendVisibleHrefs.toMutableSet()
                                                         currentVisible.add(cal.href)
 
                                                         if (currentVisible.size > 1 && currentVisible.size < allHrefs.size) {
