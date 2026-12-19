@@ -47,6 +47,9 @@ const MAX_ROWS: u16 = 24;
 const MAX_IMAGE_DIM: u32 = 8192;
 /// Cap on the bytes one decode may allocate (64 MiB).
 const MAX_IMAGE_ALLOC: u64 = 64 * 1024 * 1024;
+/// Cap on a `data:` payload before it is base64-decoded: synced text is
+/// untrusted and the pixel limits do not guard the decode of the payload.
+const MAX_MEDIA_PAYLOAD: usize = 32 * 1024 * 1024;
 /// Upper bound of the protocol cache; the least recently used entry is evicted.
 const MAX_CACHED_IMAGES: usize = 8;
 
@@ -65,6 +68,11 @@ pub struct ImageSlot {
     line: usize,
     rows: u16,
     key: ImageKey,
+    /// Scaled size computed from the header dimensions; handed to the protocol
+    /// when the slot scrolls into view.
+    size: Size,
+    /// Inner panel width `size` was computed for.
+    width: u16,
 }
 
 struct Cached {
@@ -110,6 +118,9 @@ struct BodyLayout {
 pub struct ImageCache {
     picker: Option<Picker>,
     entries: HashMap<ImageKey, Entry>,
+    /// Header dimensions per source (two integers), so layout never needs a
+    /// pixel buffer.
+    dims: HashMap<ImageKey, Option<(u32, u32)>>,
     /// Keys in least recently used first order.
     order: Vec<ImageKey>,
     /// Last computed body layout (a single entry is enough for a TUI).
@@ -121,6 +132,7 @@ impl Default for ImageCache {
         Self {
             picker: None,
             entries: HashMap::new(),
+            dims: HashMap::new(),
             order: Vec::new(),
             body: None,
         }
@@ -153,24 +165,58 @@ impl ImageCache {
         }
     }
 
-    /// Scaled size of `key` at `width`, decoding and encoding on first use.
-    /// `None` when the terminal has no graphics protocol or the picture cannot
-    /// be decoded (the failure is remembered, see [`Entry::Failed`]).
-    fn measure(
+    /// Scaled size of `key` at `width`, from header dimensions only: layout
+    /// reserves rows without decoding a single pixel.
+    fn layout_size(
         &mut self,
         key: &ImageKey,
         media: &HashMap<String, String>,
         width: u16,
     ) -> Option<Size> {
-        let known = match self.entries.get(key) {
-            Some(Entry::Failed) => Some(None),
-            Some(Entry::Ready(cached)) if cached.width == width => Some(Some(cached.size)),
-            // Known key with a new panel width: re-encode below.
-            _ => None,
+        let font = self.picker.as_ref()?.font_size();
+        let dims = self.dimensions(key, media)?;
+        Some(fit_size(dims, font, Size::new(width.max(1), MAX_ROWS)))
+    }
+
+    /// Header dimensions of `key`; failures are remembered so a broken target
+    /// is not re-read on every layout.
+    fn dimensions(
+        &mut self,
+        key: &ImageKey,
+        media: &HashMap<String, String>,
+    ) -> Option<(u32, u32)> {
+        if let Some(dims) = self.dims.get(key) {
+            return *dims;
+        }
+        let dims = match key {
+            ImageKey::Media(id) => media
+                .get(id)
+                .and_then(|payload| data_uri_dimensions(payload)),
+            ImageKey::File(path) => file_dimensions(path),
         };
-        if let Some(result) = known {
-            self.touch(key);
-            return result;
+        self.dims.insert(key.clone(), dims);
+        dims
+    }
+
+    /// Protocol of `key` at the layout `size`, decoding now. Called from the
+    /// draw loop, so only images intersecting the viewport are decoded.
+    fn protocol(
+        &mut self,
+        key: &ImageKey,
+        size: Size,
+        width: u16,
+        media: &HashMap<String, String>,
+    ) -> Option<&SlicedProtocol> {
+        match self.entries.get(key) {
+            Some(Entry::Failed) => return None,
+            Some(Entry::Ready(cached)) if cached.size == size && cached.width == width => {
+                self.touch(key);
+                return match self.entries.get(key) {
+                    Some(Entry::Ready(cached)) => Some(&cached.protocol),
+                    _ => None,
+                };
+            }
+            _ => {}
         }
         let picker = self.picker.clone()?;
         let image = match key {
@@ -181,11 +227,6 @@ impl ImageCache {
             self.insert(key.clone(), Entry::Failed);
             return None;
         };
-        let size = Resize::Fit(None).size_for(
-            &image,
-            picker.font_size(),
-            Size::new(width.max(1), MAX_ROWS),
-        );
         let Ok(protocol) = SlicedProtocol::new_with_resize(&picker, image, size, Resize::Fit(None))
         else {
             self.insert(key.clone(), Entry::Failed);
@@ -199,7 +240,10 @@ impl ImageCache {
                 width,
             }),
         );
-        Some(size)
+        match self.entries.get(key) {
+            Some(Entry::Ready(cached)) => Some(&cached.protocol),
+            _ => None,
+        }
     }
 
     /// Store an entry, then evict the least recently used one beyond the cap.
@@ -247,7 +291,6 @@ fn advertised_protocol() -> Option<ProtocolType> {
     }
     if env("WEZTERM_PANE").is_some()
         || env("WEZTERM_EXECUTABLE").is_some()
-        || env("KONSOLE_VERSION").is_some()
         || term.as_deref().is_some_and(|term| {
             ["sixel", "foot", "mlterm", "contour", "yaft"]
                 .iter()
@@ -256,6 +299,8 @@ fn advertised_protocol() -> Option<ProtocolType> {
     {
         return Some(ProtocolType::Sixel);
     }
+    // Konsole has `KONSOLE_VERSION` but ratatui-image blacklists its sixel
+    // support as buggy, so it keeps the text placeholder instead.
     None
 }
 
@@ -305,10 +350,76 @@ fn decode_data_uri(payload: &str) -> Option<DynamicImage> {
     if !meta.contains("base64") {
         return None;
     }
+    // Synced text is untrusted: refuse huge payloads *before* base64-decoding
+    // them, the pixel limits only apply after that.
+    let data = data.trim();
+    if data.len() > MAX_MEDIA_PAYLOAD {
+        return None;
+    }
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.trim())
+        .decode(data)
         .ok()?;
     decode_bytes(bytes)
+}
+
+/// Header dimensions of an in-memory payload (no pixel buffer allocated).
+fn bytes_dimensions(bytes: Vec<u8>) -> Option<(u32, u32)> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits());
+    reader.into_dimensions().ok()
+}
+
+/// Header dimensions of a file inside the media directory.
+fn file_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let mut reader = ImageReader::new(BufReader::new(File::open(path).ok()?))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits());
+    reader.into_dimensions().ok()
+}
+
+/// Header dimensions of a `data:` payload, with the same size guard as a full
+/// decode.
+fn data_uri_dimensions(payload: &str) -> Option<(u32, u32)> {
+    let (meta, data) = payload.trim().strip_prefix("data:")?.split_once(',')?;
+    if !meta.contains("base64") {
+        return None;
+    }
+    let data = data.trim();
+    if data.len() > MAX_MEDIA_PAYLOAD {
+        return None;
+    }
+    bytes_dimensions(
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .ok()?,
+    )
+}
+
+/// Cell size a picture of `dims` pixels needs inside `available` cells,
+/// preserving the aspect ratio and shrinking only (`Resize::Fit` semantics).
+/// Rounding may differ from ratatui-image by one cell; the result is handed to
+/// `SlicedProtocol::new_with_resize`, so the reserved rows and the drawing
+/// always agree.
+fn fit_size(dims: (u32, u32), font: FontSize, available: Size) -> Size {
+    let (width, height) = dims;
+    let (font_w, font_h) = (u64::from(font.width.max(1)), u64::from(font.height.max(1)));
+    let target_w = u64::from(available.width.max(1)) * font_w;
+    let target_h = u64::from(available.height.max(1)) * font_h;
+    let (mut pixels_w, mut pixels_h) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    if pixels_w > target_w || pixels_h > target_h {
+        let scale = (target_w as f64 / pixels_w as f64).min(target_h as f64 / pixels_h as f64);
+        pixels_w = ((pixels_w as f64 * scale).round() as u64).max(1);
+        pixels_h = ((pixels_h as f64 * scale).round() as u64).max(1);
+    }
+    let cells_w = pixels_w.div_ceil(font_w).max(1) as u32;
+    let cells_h = pixels_h.div_ceil(font_h).max(1) as u32;
+    Size::new(
+        cells_w.min(u32::from(u16::MAX)) as u16,
+        cells_h.min(u32::from(u16::MAX)) as u16,
+    )
 }
 
 /// Image syntax line parsing: the trimmed line must match exactly
@@ -456,7 +567,9 @@ pub fn compose<'a>(
                 .then(|| resolve_target(target, media))
                 .flatten()
                 .and_then(|key| {
-                    let size = cache.measure(&key, media, width)?;
+                    // Rows come from the header dimensions only; the picture is
+                    // decoded later, and only if it scrolls into view.
+                    let size = cache.layout_size(&key, media, width)?;
                     Some((key, size))
                 });
             match resolved {
@@ -466,6 +579,8 @@ pub fn compose<'a>(
                         line: header.len() + lines.len(),
                         rows,
                         key,
+                        size,
+                        width,
                     });
                     for _ in 0..rows {
                         lines.push(Line::from(""));
@@ -530,7 +645,8 @@ pub fn render(
     scroll: u16,
     slots: &[ImageSlot],
     heights: &[u16],
-    cache: &ImageCache,
+    media: &HashMap<String, String>,
+    cache: &mut ImageCache,
 ) {
     if slots.is_empty() || area.width < 4 || area.height < 3 {
         return;
@@ -564,14 +680,16 @@ pub fn render(
         if y >= inner.height as i32 || y + slot.rows as i32 <= 0 {
             continue;
         }
-        let Some(Entry::Ready(cached)) = cache.entries.get(&slot.key) else {
+        // Decoding happens here, not during layout: off-screen images cost
+        // nothing but their reserved rows.
+        let Some(protocol) = cache.protocol(&slot.key, slot.size, slot.width, media) else {
             continue;
         };
         let position = SignedPosition {
             x: 0,
             y: y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
         };
-        f.render_widget(SlicedImage::new(&cached.protocol, position), inner);
+        f.render_widget(SlicedImage::new(protocol, position), inner);
     }
 }
 
@@ -753,14 +871,36 @@ mod tests {
     }
 
     #[test]
+    fn compose_reserves_rows_without_decoding() {
+        let media = media_with_png();
+        let mut cache = cache_with_picker();
+        let (_, slots, heights) = compose(
+            "![a](cfait-media://abc)\n",
+            40,
+            true,
+            &media,
+            Vec::new(),
+            &mut cache,
+        );
+
+        assert_eq!(slots.len(), 1);
+        assert_eq!(heights.len(), slots[0].rows as usize);
+        assert!(
+            cache.entries.is_empty(),
+            "layout must not decode the picture"
+        );
+    }
+
+    #[test]
     fn failed_entries_are_not_retried() {
         let media = HashMap::new();
         let mut cache = cache_with_picker();
         let key = ImageKey::Media("missing".to_string());
-        assert!(cache.measure(&key, &media, 40).is_none());
+        let size = Size::new(10, 5);
+        assert!(cache.protocol(&key, size, 40, &media).is_none());
         assert!(matches!(cache.entries.get(&key), Some(Entry::Failed)));
         // Second call hits the negative cache and stays `Failed`.
-        assert!(cache.measure(&key, &media, 40).is_none());
+        assert!(cache.protocol(&key, size, 40, &media).is_none());
         assert_eq!(cache.order.len(), 1);
     }
 
@@ -768,10 +908,11 @@ mod tests {
     fn protocol_cache_is_bounded_by_lru() {
         let media = media_with_png();
         let mut cache = cache_with_picker();
+        let size = Size::new(10, 5);
         for i in 0..(MAX_CACHED_IMAGES + 4) {
             let key = ImageKey::Media(format!("k{i}"));
             // Unknown keys fail, but they still occupy a cache slot.
-            let _ = cache.measure(&key, &media, 40);
+            let _ = cache.protocol(&key, size, 40, &media);
         }
         assert_eq!(cache.entries.len(), MAX_CACHED_IMAGES);
         assert_eq!(cache.order.len(), MAX_CACHED_IMAGES);

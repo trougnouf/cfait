@@ -1145,7 +1145,8 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             state.details_scroll,
             &image_slots,
             &line_heights,
-            &state.image_cache,
+            media,
+            &mut state.image_cache,
         );
     }
 
