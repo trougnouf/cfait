@@ -454,7 +454,7 @@ fun TaskDetailScreen(
                         Text(stringResource(R.string.edit_task_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { NfIcon(NfIcons.BACK, 20.sp) } },
+                navigationIcon = { IconButton(onClick = onBack) { NfIcon(NfIcons.BACK, 20.sp, contentDescription = stringResource(R.string.back)) } },
                 actions = {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -467,17 +467,17 @@ fun TaskDetailScreen(
                             !(task!!.isJournal && task!!.summary.matches(journalDatePattern))
                         ) {
                             IconButton(onClick = { showReminderSheet = true }) {
-                                NfIcon(NfIcons.BELL, 20.sp)
+                                NfIcon(NfIcons.BELL, 20.sp, contentDescription = stringResource(R.string.reminders))
                             }
                         }
                         if (task!!.geo != null) {
                             IconButton(onClick = { uriHandler.openUri("geo:${task!!.geo}") }) {
-                                NfIcon(NfIcons.MAP_LOCATION_DOT, 20.sp)
+                                NfIcon(NfIcons.MAP_LOCATION_DOT, 20.sp, contentDescription = stringResource(R.string.menu_open_location))
                             }
                         }
                         if (task!!.url != null) {
                             IconButton(onClick = { uriHandler.openUri(task!!.url!!) }) {
-                                NfIcon(NfIcons.WEB_CHECK, 20.sp)
+                                NfIcon(NfIcons.WEB_CHECK, 20.sp, contentDescription = stringResource(R.string.menu_open_link))
                             }
                         }
 
@@ -506,7 +506,7 @@ fun TaskDetailScreen(
                                     smartUndoStack = smartUndoStack.dropLast(1)
                                     smartInput.restore(smartUndoStack.last())
                                 }
-                            }) { NfIcon(NfIcons.UNDO, 20.sp) }
+                            }) { NfIcon(NfIcons.UNDO, 20.sp, contentDescription = stringResource(R.string.undo)) }
                         }
                         
                         val canRedoDesc = descRedoStack.isNotEmpty()
@@ -531,15 +531,15 @@ fun TaskDetailScreen(
                                     smartUndoStack = (smartUndoStack + next).takeLast(50)
                                     smartInput.restore(next)
                                 }
-                            }) { NfIcon(NfIcons.REDO, 20.sp) }
+                            }) { NfIcon(NfIcons.REDO, 20.sp, contentDescription = stringResource(R.string.redo)) }
                         }
 
                         IconButton(onClick = { onEditTree(task!!.uid) }) {
-                            NfIcon(NfIcons.EDIT_TREE, 20.sp)
+                            NfIcon(NfIcons.EDIT_TREE, 20.sp, contentDescription = stringResource(R.string.edit_tree_title))
                         }
                         if (enabledCalendarCount > 1) {
                             IconButton(onClick = { showMoveDialog = true }) {
-                                NfIcon(NfIcons.MOVE, 20.sp)
+                                NfIcon(NfIcons.MOVE, 20.sp, contentDescription = stringResource(R.string.move_task_title))
                             }
                         }
                         IconButton(
@@ -549,7 +549,7 @@ fun TaskDetailScreen(
                                 handleSaveWithGeo(smartInput.text.toString(), description.text.toString(), keepOpen = true)
                             },
                         ) {
-                            NfIcon(NfIcons.WRITE_TARGET, 20.sp)
+                            NfIcon(NfIcons.WRITE_TARGET, 20.sp, contentDescription = stringResource(R.string.save_and_keep_editing))
                         }
                         IconButton(
                             onClick = {
@@ -559,7 +559,7 @@ fun TaskDetailScreen(
                                 handleSaveWithGeo(smartInput.text.toString(), description.text.toString())
                             },
                         ) {
-                            NfIcon(NfIcons.SAVE_AS, 20.sp, MaterialTheme.colorScheme.primary)
+                            NfIcon(NfIcons.SAVE_AS, 20.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.save_and_close))
                         }
                     }
                 },
@@ -649,7 +649,7 @@ fun TaskDetailScreen(
                         },
                         modifier = Modifier.size(24.dp)
                     ) {
-                        NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error)
+                        NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.remove_parent))
                     }
 
                     Spacer(Modifier.width(8.dp))
@@ -705,7 +705,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.remove_dependency))
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -764,7 +764,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.UNLINK, 12.sp, MaterialTheme.colorScheme.tertiary)
+                            NfIcon(NfIcons.UNLINK, 12.sp, MaterialTheme.colorScheme.tertiary, contentDescription = stringResource(R.string.unblock_remove_dependency))
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -822,7 +822,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.remove_relation))
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -895,7 +895,7 @@ fun TaskDetailScreen(
                 )
                 if (!showAddSession) {
                     IconButton(onClick = { showAddSession = true }, modifier = Modifier.size(24.dp)) {
-                        NfIcon(NfIcons.TIMER_PLUS, 16.sp, MaterialTheme.colorScheme.primary)
+                        NfIcon(NfIcons.TIMER_PLUS, 16.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.add_session))
                     }
                 }
             }
@@ -951,9 +951,9 @@ fun TaskDetailScreen(
                                 }
                             }
                         }
-                    ) { NfIcon(NfIcons.CHECK, 16.sp, MaterialTheme.colorScheme.primary) }
+                    ) { NfIcon(NfIcons.CHECK, 16.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.ok)) }
                     IconButton(onClick = { showAddSession = false }) {
-                        NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error)
+                        NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.cancel))
                     }
                 }
             }
@@ -996,9 +996,9 @@ fun TaskDetailScreen(
                                     }
                                 }
                             }
-                        ) { NfIcon(NfIcons.CHECK, 16.sp, MaterialTheme.colorScheme.primary) }
+                        ) { NfIcon(NfIcons.CHECK, 16.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.ok)) }
                         IconButton(onClick = { editingSessionIdx = null }) {
-                            NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.cancel))
                         }
                     }
                 } else {
@@ -1037,7 +1037,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.EDIT, 12.sp, MaterialTheme.colorScheme.secondary)
+                            NfIcon(NfIcons.EDIT, 12.sp, MaterialTheme.colorScheme.secondary, contentDescription = stringResource(R.string.edit))
                         }
 
                         IconButton(
@@ -1059,7 +1059,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.delete))
                         }
                     }
                 }
@@ -1135,7 +1135,7 @@ fun TaskDetailScreen(
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
-                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.CROSS, 12.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.remove_relation))
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -1288,7 +1288,7 @@ private fun ReminderSheet(
                     ) {
                         Text(r.text, modifier = Modifier.weight(1f), fontSize = 14.sp)
                         IconButton(onClick = { onRemove(r.start, r.end) }) {
-                            NfIcon(NfIcons.CROSS, 18.sp)
+                            NfIcon(NfIcons.CROSS, 18.sp, contentDescription = stringResource(R.string.remove_reminder))
                         }
                     }
                 }

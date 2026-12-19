@@ -409,7 +409,7 @@ fun AdvancedSettingsScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.advanced_settings_button)) },
                 navigationIcon = {
-                    IconButton(onClick = handleBack) { NfIcon(NfIcons.BACK, 20.sp) }
+                    IconButton(onClick = handleBack) { NfIcon(NfIcons.BACK, 20.sp, contentDescription = stringResource(R.string.back)) }
                 }
             )
         }

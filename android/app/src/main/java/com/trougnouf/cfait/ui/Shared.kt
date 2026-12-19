@@ -36,6 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -696,8 +698,21 @@ fun NfIcon(
     size: TextUnit = 24.sp,
     color: Color = MaterialTheme.colorScheme.onSurface,
     lineHeight: TextUnit = TextUnit.Unspecified,
+    contentDescription: String? = null,
 ) {
-    Text(text = text, fontFamily = NerdFont, fontSize = size, color = color, lineHeight = lineHeight)
+    val semantics = if (contentDescription != null) {
+        Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
+    } else {
+        Modifier
+    }
+    Text(
+        text = text,
+        fontFamily = NerdFont,
+        fontSize = size,
+        color = color,
+        lineHeight = lineHeight,
+        modifier = semantics,
+    )
 }
 
 fun parseHexColor(hex: String): Color =

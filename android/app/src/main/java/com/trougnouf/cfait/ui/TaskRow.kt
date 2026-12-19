@@ -401,7 +401,8 @@ fun TaskRow(
                                 NfIcons.MAP_LOCATION_DOT,
                                 size = 10.sp,
                                 color = Color(0xFF64B5F6),
-                                lineHeight = 10.sp
+                                lineHeight = 10.sp,
+                                contentDescription = stringResource(R.string.menu_open_location)
                             )
                         }
                     }
@@ -426,7 +427,7 @@ fun TaskRow(
                             onClick = { uriHandler.openUri(task.task.url!!) },
                             modifier = Modifier.size(14.dp).padding(0.dp),
                         ) {
-                            NfIcon(NfIcons.WEB_CHECK, size = 10.sp, color = Color(0xFF4FC3F7), lineHeight = 10.sp)
+                            NfIcon(NfIcons.WEB_CHECK, size = 10.sp, color = Color(0xFF4FC3F7), lineHeight = 10.sp, contentDescription = stringResource(R.string.menu_open_link))
                         }
                     }
 
@@ -447,13 +448,13 @@ fun TaskRow(
 
             if (yankedUid != null && yankedUid != task.task.uid) {
                 IconButton(onClick = { onAction("block") }, modifier = Modifier.size(32.dp)) {
-                    NfIcon(NfIcons.BLOCKED, 18.sp, MaterialTheme.colorScheme.secondary)
+                    NfIcon(NfIcons.BLOCKED, 18.sp, MaterialTheme.colorScheme.secondary, contentDescription = stringResource(R.string.action_block))
                 }
                 IconButton(onClick = { onAction("child") }, modifier = Modifier.size(32.dp)) {
-                    NfIcon(NfIcons.CHILD, 18.sp, MaterialTheme.colorScheme.secondary)
+                    NfIcon(NfIcons.CHILD, 18.sp, MaterialTheme.colorScheme.secondary, contentDescription = stringResource(R.string.action_child))
                 }
                 IconButton(onClick = { onAction("related") }, modifier = Modifier.size(32.dp)) {
-                    NfIcon(getRandomRelatedIcon(task.task.uid, yankedUid), 18.sp, MaterialTheme.colorScheme.secondary)
+                    NfIcon(getRandomRelatedIcon(task.task.uid, yankedUid), 18.sp, MaterialTheme.colorScheme.secondary, contentDescription = stringResource(R.string.action_related))
                 }
             }
 
@@ -477,13 +478,13 @@ fun TaskRow(
                 }
 
                 IconButton(onClick = onToggleCollapse, modifier = Modifier.size(24.dp)) {
-                    NfIcon(iconChar, 16.sp, iconColor)
+                    NfIcon(iconChar, 16.sp, iconColor, contentDescription = stringResource(if (isCollapsed) R.string.expand else R.string.collapse))
                 }
             }
 
             Box {
                 IconButton(onClick = { expanded = true }, modifier = Modifier.size(24.dp)) {
-                    NfIcon(NfIcons.DOTS_CIRCLE, 16.sp)
+                    NfIcon(NfIcons.DOTS_CIRCLE, 16.sp, contentDescription = stringResource(R.string.more_actions))
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     DropdownMenuItem(
@@ -709,14 +710,14 @@ fun CompactTagRow(
             }
 
             IconButton(onClick = onToggleCollapse, modifier = Modifier.size(24.dp)) {
-                NfIcon(iconChar, 16.sp, iconColor)
+                NfIcon(iconChar, 16.sp, iconColor, contentDescription = stringResource(if (isExpanded) R.string.collapse else R.string.expand))
             }
         }
 
         if (onFocus != null) {
             Spacer(Modifier.width(8.dp))
             IconButton(onClick = onFocus, modifier = Modifier.size(24.dp)) {
-                NfIcon(NfIcons.ARROW_RIGHT, 14.sp)
+                NfIcon(NfIcons.ARROW_RIGHT, 14.sp, contentDescription = stringResource(R.string.focus))
             }
         }
     }

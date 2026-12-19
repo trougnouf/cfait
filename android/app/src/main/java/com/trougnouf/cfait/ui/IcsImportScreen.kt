@@ -482,7 +482,7 @@ fun JournalMainView(
                     c.time = sdf.parse(journalDateStr) ?: Date()
                     c.add(Calendar.DAY_OF_MONTH, -1)
                     onDateChange(sdf.format(c.time))
-                }, modifier = Modifier.size(40.dp)) { NfIcon(NfIcons.ARROW_LEFT, 20.sp) }
+                }, modifier = Modifier.size(40.dp)) { NfIcon(NfIcons.ARROW_LEFT, 20.sp, contentDescription = stringResource(R.string.previous_day)) }
 
                 Text(
                     journalDateStr, 
@@ -497,7 +497,7 @@ fun JournalMainView(
                     c.time = sdf.parse(journalDateStr) ?: Date()
                     c.add(Calendar.DAY_OF_MONTH, 1)
                     onDateChange(sdf.format(c.time))
-                }, modifier = Modifier.size(40.dp)) { NfIcon(NfIcons.ARROW_RIGHT, 20.sp) }
+                }, modifier = Modifier.size(40.dp)) { NfIcon(NfIcons.ARROW_RIGHT, 20.sp, contentDescription = stringResource(R.string.next_day)) }
             }
 
             Box(
@@ -520,7 +520,7 @@ fun JournalMainView(
                                 } catch (e: Exception) {}
                             }
                         }, modifier = Modifier.size(40.dp)) {
-                            NfIcon(NfIcons.DELETE, 20.sp, MaterialTheme.colorScheme.error)
+                            NfIcon(NfIcons.DELETE, 20.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.delete))
                         }
                         IconButton(onClick = {
                             scope.launch {
@@ -533,7 +533,7 @@ fun JournalMainView(
                                 onDataChanged()
                             }
                         }, modifier = Modifier.size(40.dp)) {
-                            NfIcon(NfIcons.CHILD, 20.sp)
+                            NfIcon(NfIcons.CHILD, 20.sp, contentDescription = stringResource(R.string.create_subpage))
                         }
                         if (pageParentUid != null) {
                             IconButton(onClick = {
@@ -546,12 +546,12 @@ fun JournalMainView(
                                     triggerBackgroundSync(context, api)
                                 }
                             }, modifier = Modifier.size(40.dp)) {
-                                NfIcon(NfIcons.ELEVATOR_UP, 20.sp)
+                                NfIcon(NfIcons.ELEVATOR_UP, 20.sp, contentDescription = stringResource(R.string.remove_parent))
                             }
                         }
                         if (enabledCalendarCount > 1) {
                             IconButton(onClick = { showMoveDialog = true }, modifier = Modifier.size(40.dp)) {
-                                NfIcon(NfIcons.MOVE, 20.sp)
+                                NfIcon(NfIcons.MOVE, 20.sp, contentDescription = stringResource(R.string.move_task_title))
                             }
                         }
                     } else {
@@ -569,7 +569,7 @@ fun JournalMainView(
                                 onDataChanged()
                             }
                         }, modifier = Modifier.size(40.dp)) {
-                            NfIcon(NfIcons.CHILD, 20.sp)
+                            NfIcon(NfIcons.CHILD, 20.sp, contentDescription = stringResource(R.string.create_subpage))
                         }
 
                         if (uid != null) {
@@ -586,11 +586,11 @@ fun JournalMainView(
                                     } catch (e: Exception) {}
                                 }
                             }, modifier = Modifier.size(40.dp)) {
-                                NfIcon(NfIcons.DELETE, 20.sp, MaterialTheme.colorScheme.error)
+                                NfIcon(NfIcons.DELETE, 20.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.delete))
                             }
                             if (enabledCalendarCount > 1) {
                                 IconButton(onClick = { showMoveDialog = true }, modifier = Modifier.size(40.dp)) {
-                                    NfIcon(NfIcons.MOVE, 20.sp)
+                                    NfIcon(NfIcons.MOVE, 20.sp, contentDescription = stringResource(R.string.move_task_title))
                                 }
                             }
                         }
@@ -600,7 +600,8 @@ fun JournalMainView(
                         NfIcon(
                             NfIcons.FOCUS_FIELD,
                             20.sp,
-                            if (isMaximized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            if (isMaximized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = stringResource(if (isMaximized) R.string.unmaximize else R.string.maximize)
                         )
                     }
 
@@ -610,11 +611,11 @@ fun JournalMainView(
                         }
                     } else if (text.text.toString() != initialText || titleInputState.text.toString() != initialTitle) {
                         IconButton(onClick = { saveContent() }, modifier = Modifier.size(40.dp)) {
-                            NfIcon(NfIcons.SAVE_AS, 20.sp, MaterialTheme.colorScheme.primary)
+                            NfIcon(NfIcons.SAVE_AS, 20.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.save))
                         }
                     } else {
                         IconButton(onClick = {  }, modifier = Modifier.size(40.dp)) {
-                            NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                            NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), contentDescription = stringResource(R.string.save))
                         }
                     }
                 }

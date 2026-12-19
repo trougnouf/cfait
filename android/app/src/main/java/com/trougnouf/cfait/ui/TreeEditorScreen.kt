@@ -74,7 +74,7 @@ fun TreeEditorScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.edit_tree_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { NfIcon(NfIcons.CROSS, 20.sp) }
+                    IconButton(onClick = onBack) { NfIcon(NfIcons.CROSS, 20.sp, contentDescription = stringResource(R.string.close)) }
                 },
                 actions = {
                     if (undoStack.size > 1) {
@@ -85,7 +85,7 @@ fun TreeEditorScreen(
                                 undoStack = undoStack.dropLast(1)
                                 markdownText.restore(undoStack.last())
                             }
-                        }) { NfIcon(NfIcons.UNDO, 20.sp) }
+                        }) { NfIcon(NfIcons.UNDO, 20.sp, contentDescription = stringResource(R.string.undo)) }
                     }
 
                     if (redoStack.isNotEmpty()) {
@@ -96,7 +96,7 @@ fun TreeEditorScreen(
                                 undoStack = (undoStack + next).takeLast(50)
                                 markdownText.restore(next)
                             }
-                        }) { NfIcon(NfIcons.REDO, 20.sp) }
+                        }) { NfIcon(NfIcons.REDO, 20.sp, contentDescription = stringResource(R.string.redo)) }
                     }
 
                     IconButton(
@@ -108,7 +108,7 @@ fun TreeEditorScreen(
                         },
                         enabled = !isLoading
                     ) {
-                        NfIcon(NfIcons.COPY, 20.sp)
+                        NfIcon(NfIcons.COPY, 20.sp, contentDescription = stringResource(R.string.copy_to_clipboard))
                     }
                     IconButton(
                         onClick = {
@@ -131,7 +131,7 @@ fun TreeEditorScreen(
                         if (isSaving) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary)
+                            NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.save))
                         }
                     }
                 }

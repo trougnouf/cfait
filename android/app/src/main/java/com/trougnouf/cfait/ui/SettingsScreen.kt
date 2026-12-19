@@ -358,7 +358,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.settings)) },
                 navigationIcon = {
-                    IconButton(onClick = { handleBack() }) { NfIcon(NfIcons.BACK, 20.sp) }
+                    IconButton(onClick = { handleBack() }) { NfIcon(NfIcons.BACK, 20.sp, contentDescription = stringResource(R.string.back)) }
                 },
                 actions = {
                     TextButton(onClick = onHelp) {
@@ -463,7 +463,8 @@ fun SettingsScreen(
                             NfIcon(
                                 if (passwordVisible) NfIcons.HIDDEN else NfIcons.VISIBLE,
                                 18.sp,
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = stringResource(if (passwordVisible) R.string.hide_password else R.string.show_password)
                             )
                         }
                     },
@@ -1080,7 +1081,7 @@ fun SettingsScreen(
                                     setStatus(context.getString(R.string.error_general, e.message ?: ""), true)
                                 }
                             }
-                        }) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error) }
+                        }) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.remove_alias)) }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
@@ -1121,7 +1122,7 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                    }) { NfIcon(NfIcons.ADD) }
+                    }) { NfIcon(NfIcons.ADD, contentDescription = stringResource(R.string.add)) }
                 }
                 Text(
                     stringResource(R.string.alias_example),
@@ -1178,7 +1179,7 @@ fun SettingsScreen(
                             goalInputType = goal.goalType
                             goalInputAmountState.setTextAndPlaceCursorAtEnd(goal.interval.amount.toString())
                             goalInputUnit = goal.interval.unit
-                        }) { NfIcon(NfIcons.EDIT, 16.sp, MaterialTheme.colorScheme.secondary) }
+                        }) { NfIcon(NfIcons.EDIT, 16.sp, MaterialTheme.colorScheme.secondary, contentDescription = stringResource(R.string.edit)) }
 
                         IconButton(onClick = {
                             if (editingGoalKey == key) {
@@ -1190,7 +1191,7 @@ fun SettingsScreen(
                             newGoals.remove(key)
                             goals = newGoals
                             scope.launch { saveToDisk() }
-                        }) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error) }
+                        }) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.delete)) }
                     }
                 }
 
@@ -1266,14 +1267,14 @@ fun SettingsScreen(
                                         scope.launch { saveToDisk() }
                                     }
                                 }
-                            }) { NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary) }
+                            }) { NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.save)) }
                             
                             IconButton(onClick = {
                                 editingGoalKey = null
                                 goalInputKeyState.clearText()
                                 goalInputTargetState.clearText()
                                 goalInputAmountState.setTextAndPlaceCursorAtEnd("1")
-                            }) { NfIcon(NfIcons.CROSS, 20.sp, MaterialTheme.colorScheme.error) }
+                            }) { NfIcon(NfIcons.CROSS, 20.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.cancel)) }
                         } else {
                             IconButton(onClick = {
                                 if (goalInputKeyState.text.isNotBlank() && goalInputTargetState.text.isNotBlank()) {
@@ -1299,7 +1300,7 @@ fun SettingsScreen(
                                         scope.launch { saveToDisk() }
                                     }
                                 }
-                            }) { NfIcon(NfIcons.ADD) }
+                            }) { NfIcon(NfIcons.ADD, contentDescription = stringResource(R.string.add)) }
                         }
                     }
                 }
@@ -1358,7 +1359,8 @@ fun CollectionEditor(
                         NfIcon(
                             NfIcons.ARROW_UP,
                             16.sp,
-                            if (canMoveUp) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                            if (canMoveUp) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                            contentDescription = stringResource(R.string.move_up)
                         )
                     }
                     IconButton(
@@ -1369,7 +1371,8 @@ fun CollectionEditor(
                         NfIcon(
                             NfIcons.ARROW_DOWN,
                             16.sp,
-                            if (canMoveDown) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                            if (canMoveDown) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                            contentDescription = stringResource(R.string.move_down)
                         )
                     }
                 }
@@ -1404,14 +1407,14 @@ fun CollectionEditor(
                         onClick = { showColorPicker = false; onUpdate(nameState.text.toString(), cal.color) },
                         modifier = Modifier.size(32.dp)
                     ) {
-                        NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary)
+                        NfIcon(NfIcons.CHECK, 20.sp, MaterialTheme.colorScheme.primary, contentDescription = stringResource(R.string.save))
                     }
                 }
 
                 Box {
                     var showMenu by remember { mutableStateOf(false) }
                     IconButton(onClick = { showMenu = true }, modifier = Modifier.size(32.dp)) {
-                        NfIcon(NfIcons.DOTS_CIRCLE, 20.sp, MaterialTheme.colorScheme.onSurfaceVariant)
+                        NfIcon(NfIcons.DOTS_CIRCLE, 20.sp, MaterialTheme.colorScheme.onSurfaceVariant, contentDescription = stringResource(R.string.more_actions))
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(

@@ -56,7 +56,7 @@ fun HelpScreen(api: CfaitMobile, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text(stringResource(R.string.help_about)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { NfIcon(NfIcons.BACK, 20.sp) }
+                    IconButton(onClick = onBack) { NfIcon(NfIcons.BACK, 20.sp, contentDescription = stringResource(R.string.back)) }
                 },
             )
         },

@@ -1685,7 +1685,21 @@ fun HomeScreen(
                             Tab(
                                 selected = sidebarTab == tabId,
                                 onClick = { sidebarTab = tabId },
-                                icon = { NfIcon(icon) }
+                                icon = {
+                                    NfIcon(
+                                        icon,
+                                        contentDescription = stringResource(
+                                            when (tabId) {
+                                                0 -> R.string.calendars
+                                                1 -> R.string.tags
+                                                2 -> R.string.locations
+                                                3 -> R.string.goals
+                                                4 -> R.string.journal
+                                                else -> R.string.calendars
+                                            }
+                                        )
+                                    )
+                                }
                             )
                         }
                     }
@@ -1827,7 +1841,7 @@ fun HomeScreen(
                                             }
                                         },
                                         enabled = !isDefault
-                                    ) { NfIcon(iconChar, color = iconColor) }
+                                    ) { NfIcon(iconChar, color = iconColor, contentDescription = stringResource(if (cal.isVisible) R.string.hide else R.string.show)) }
 
                                     // Set write target ONLY (do not close menu, do not jump tab)
                                     TextButton(
@@ -1900,7 +1914,7 @@ fun HomeScreen(
                                             pendingTabId = cal.href
                                         }
                                         scope.launch { drawerState.close() }
-                                    }) { NfIcon(NfIcons.ARROW_RIGHT, size = 18.sp) }
+                                    }) { NfIcon(NfIcons.ARROW_RIGHT, size = 18.sp, contentDescription = stringResource(R.string.go_to_collection, cal.name)) }
                                 }
                             }
                         } else if (sidebarTab == 1) {
@@ -2046,7 +2060,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }) {
-                                                NfIcon(NfIcons.CROSS, 14.sp, MaterialTheme.colorScheme.error)
+                                                NfIcon(NfIcons.CROSS, 14.sp, MaterialTheme.colorScheme.error, contentDescription = stringResource(R.string.delete))
                                             }
                                         }
                                     }
@@ -2101,7 +2115,7 @@ fun HomeScreen(
                                         c.time = calData.parsedDate
                                         c.add(Calendar.MONTH, -1)
                                         selectJournalDate(sdf.format(c.time))
-                                    }) { NfIcon(NfIcons.ARROW_LEFT) }
+                                    }) { NfIcon(NfIcons.ARROW_LEFT, contentDescription = stringResource(R.string.previous_month)) }
 
                                     Text(calData.monthStr, fontWeight = FontWeight.Bold, fontSize = 16.sp)
 
@@ -2110,7 +2124,7 @@ fun HomeScreen(
                                         c.time = calData.parsedDate
                                         c.add(Calendar.MONTH, 1)
                                         selectJournalDate(sdf.format(c.time))
-                                    }) { NfIcon(NfIcons.ARROW_RIGHT) }
+                                    }) { NfIcon(NfIcons.ARROW_RIGHT, contentDescription = stringResource(R.string.next_month)) }
                                 }
 
                                 val weekDaysMondayFirst = listOf(
@@ -2249,7 +2263,7 @@ fun HomeScreen(
                                             triggerBackgroundSync(context, api)
                                         }
                                     }) {
-                                        NfIcon(NfIcons.NEW_FILE)
+                                        NfIcon(NfIcons.NEW_FILE, contentDescription = stringResource(R.string.journal_new_page))
                                     }
                                 }
                             }
@@ -2302,7 +2316,7 @@ fun HomeScreen(
                                             },
                                             modifier = Modifier.size(24.dp).padding(0.dp)
                                         ) {
-                                            NfIcon(iconChar, 14.sp, color)
+                                            NfIcon(iconChar, 14.sp, color, contentDescription = stringResource(if (page.isExpanded) R.string.collapse else R.string.expand))
                                         }
                                     } else {
                                         NfIcon(iconChar, 14.sp, color)
@@ -2357,7 +2371,8 @@ fun HomeScreen(
                                     NfIcon(
                                         NfIcons.DATABASE,
                                         size = 18.sp,
-                                        color = if (isAllSelected) MaterialTheme.colorScheme.primary else Color.Gray
+                                        color = if (isAllSelected) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        contentDescription = stringResource(R.string.all_tasks)
                                     )
                                 }
                             }
@@ -2371,7 +2386,8 @@ fun HomeScreen(
                                     NfIcon(
                                         NfIcons.DATABASE_EYE_OUTLINE,
                                         size = 18.sp,
-                                        color = if (isCustomSelected) MaterialTheme.colorScheme.primary else Color.Gray
+                                        color = if (isCustomSelected) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        contentDescription = stringResource(R.string.custom_view)
                                     )
                                 }
                             }
@@ -2568,7 +2584,7 @@ fun HomeScreen(
                     IconButton(onClick = {
                         if (sidebarTab == 4) sidebarTab = 0
                         jumpToRandomTask()
-                    }) { NfIcon(currentRandomIcon, 20.sp) }
+                    }) { NfIcon(currentRandomIcon, 20.sp, contentDescription = stringResource(R.string.jump_to_random_task)) }
                     if (showQuickFilter) {
                         val isActive = searchQuery.contains(quickFilterTerm)
                         val qfColor =
@@ -2586,7 +2602,7 @@ fun HomeScreen(
                             keyboardController?.hide()
                             updateTaskList()
                         }) {
-                            NfIcon(parseIcon(quickFilterIcon), 18.sp, color = qfColor)
+                            NfIcon(parseIcon(quickFilterIcon), 18.sp, color = qfColor, contentDescription = stringResource(R.string.toggle_quick_filter, quickFilterTerm))
                         }
                     }
                     IconButton(onClick = {
@@ -2607,7 +2623,8 @@ fun HomeScreen(
                         NfIcon(
                             if (isSearchActive) NfIcons.SEARCH_STOP else NfIcons.SEARCH,
                             18.sp,
-                            color = searchIconColor
+                            color = searchIconColor,
+                            contentDescription = stringResource(if (isSearchActive) R.string.close_search else R.string.search)
                         )
                     }
 
@@ -2646,7 +2663,8 @@ fun HomeScreen(
                             NfIcon(
                                 icon,
                                 18.sp,
-                                color = iconColor
+                                color = iconColor,
+                                contentDescription = stringResource(if (lastSyncFailed || syncErrorDetail != null) R.string.sync_failed_retry else R.string.sync)
                             )
                         }
                     }
@@ -2679,13 +2697,14 @@ fun HomeScreen(
                         navigationIcon = {
                             if (focusedTaskUid != null) {
                                 IconButton(onClick = { scope.launch(Dispatchers.IO) { api.dispatch(AppIntent.FocusTaskTree(null)); updateTaskList() } }) {
-                                    NfIcon(NfIcons.BACK, 20.sp)
+                                    NfIcon(NfIcons.BACK, 20.sp, contentDescription = stringResource(R.string.exit_focus))
                                 }
                             } else {
                                 IconButton(onClick = { scope.launch { drawerState.open() } }) {
                                     NfIcon(
                                         NfIcons.MENU,
-                                        20.sp
+                                        20.sp,
+                                        contentDescription = stringResource(R.string.open_menu)
                                     )
                                 }
                             }
@@ -2785,14 +2804,15 @@ fun HomeScreen(
                                             16.sp,
                                             if (childLockActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onTertiaryContainer.copy(
                                                 alpha = 0.5f
-                                            )
+                                            ),
+                                            contentDescription = stringResource(if (childLockActive) R.string.unlock else R.string.lock)
                                         )
                                     }
                                     Spacer(Modifier.width(4.dp))
                                     IconButton(
                                         onClick = { creatingChildUid = null; childLockActive = false },
                                         modifier = Modifier.size(24.dp)
-                                    ) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.onTertiaryContainer) }
+                                    ) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.onTertiaryContainer, contentDescription = stringResource(R.string.clear)) }
                                 }
                             }
                         } else if (yankedTask != null) {
@@ -2820,14 +2840,15 @@ fun HomeScreen(
                                             16.sp,
                                             if (yankLockActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer.copy(
                                                 alpha = 0.5f
-                                            )
+                                            ),
+                                            contentDescription = stringResource(if (yankLockActive) R.string.unlock else R.string.lock)
                                         )
                                     }
                                     Spacer(Modifier.width(4.dp))
                                     IconButton(
                                         onClick = { yankedUid = null; yankLockActive = false },
                                         modifier = Modifier.size(24.dp)
-                                    ) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.onSecondaryContainer) }
+                                    ) { NfIcon(NfIcons.CROSS, 16.sp, MaterialTheme.colorScheme.onSecondaryContainer, contentDescription = stringResource(R.string.clear)) }
                                 }
                             }
                         }
@@ -2893,7 +2914,8 @@ fun HomeScreen(
                                                 NfIcon(
                                                     NfIcons.SAVE_AS,
                                                     22.sp,
-                                                    if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                    contentDescription = stringResource(R.string.add)
                                                 )
                                             }
                                         }
@@ -2908,7 +2930,8 @@ fun HomeScreen(
                                         NfIcon(
                                             if (isCreateExpanded) NfIcons.ARROW_DOWN else NfIcons.DETAILED_TRIANGLE,
                                             20.sp,
-                                            MaterialTheme.colorScheme.primary
+                                            MaterialTheme.colorScheme.primary,
+                                            contentDescription = stringResource(if (isCreateExpanded) R.string.show_less else R.string.show_more)
                                         )
                                     }
                                 }
@@ -3153,7 +3176,7 @@ fun HomeScreen(
                             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
                                 .offset(x = (-45).dp, y = 40.dp),
                             containerColor = Color.Transparent,
-                        ) { NfIcon(scrollToTopIcon, 28.sp, color = Color(0xf2660000)) }
+                        ) { NfIcon(scrollToTopIcon, 28.sp, color = Color(0xf2660000), contentDescription = stringResource(R.string.scroll_to_top)) }
                     }
                 }
             }
