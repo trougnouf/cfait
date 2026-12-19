@@ -1118,7 +1118,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             &desc,
             inner_width,
             state.show_images,
-            &media,
+            media,
             header,
             &mut state.image_cache,
         );

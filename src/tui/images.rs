@@ -115,6 +115,7 @@ struct BodyLayout {
 }
 
 /// Image protocol cache; the `Picker` is probed once at startup.
+#[derive(Default)]
 pub struct ImageCache {
     picker: Option<Picker>,
     entries: HashMap<ImageKey, Entry>,
@@ -125,18 +126,6 @@ pub struct ImageCache {
     order: Vec<ImageKey>,
     /// Last computed body layout (a single entry is enough for a TUI).
     body: Option<BodyLayout>,
-}
-
-impl Default for ImageCache {
-    fn default() -> Self {
-        Self {
-            picker: None,
-            entries: HashMap::new(),
-            dims: HashMap::new(),
-            order: Vec::new(),
-            body: None,
-        }
-    }
 }
 
 impl ImageCache {
