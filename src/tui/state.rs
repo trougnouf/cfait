@@ -210,6 +210,11 @@ pub struct AppState {
     pub cached_task_goals: Vec<(String, String, crate::config::Goal, u32, Vec<f32>)>,
     pub needs_redraw: bool,
 
+    /// Render inline images in the journal body (`show_images` in the config).
+    pub show_images: bool,
+    /// Inline image protocol cache (the picker is probed once at startup).
+    pub image_cache: crate::tui::images::ImageCache,
+
     // Layout rects captured during the last draw(), so a mouse click can be
     // mapped to the pane and list row that is actually on screen.
     pub sidebar_pane_rect: Rect,
@@ -278,6 +283,7 @@ impl AppState {
             hide_fully_completed_tags: false,
             hide_aliases_in_sidebar: true,
             show_inline_descriptions: config.show_inline_descriptions,
+            show_images: config.show_images,
             show_priority_numbers: true,
             quick_filter_term: "is:ready".to_string(),
             quick_filter_icon: "f0fa9".to_string(),
@@ -361,6 +367,7 @@ impl AppState {
             cached_goals_progress: HashMap::new(),
             cached_task_goals: Vec::new(),
             needs_redraw: false,
+            image_cache: crate::tui::images::ImageCache::default(),
             sidebar_pane_rect: Rect::default(),
             main_pane_rect: Rect::default(),
             sidebar_list_rect: Rect::default(),

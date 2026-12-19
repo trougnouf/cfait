@@ -928,6 +928,9 @@ pub struct Config {
     pub hide_fully_completed_tags: bool,
     pub hide_aliases_in_sidebar: bool,
     pub show_inline_descriptions: bool,
+    /// Per-device: draw inline images (standalone `![alt](target)` lines) in the
+    /// TUI journal body. Never synced — it depends on the terminal in use.
+    pub show_images: bool,
     pub ui_scale: f32,
     pub sort_cutoff_days: Option<u32>,
     /// When `true`, rank-4 (standard tasks with a due date within the cutoff) are sorted
@@ -1145,6 +1148,7 @@ impl Default for Config {
             hide_fully_completed_tags: true,
             hide_aliases_in_sidebar: true,
             show_inline_descriptions: true,
+            show_images: true,
             ui_scale: 1.0,
             sort_cutoff_days: Some(30),
             sort_standard_by_priority: false,
@@ -2075,6 +2079,14 @@ impl Config {
                 None,
                 None,
                 Some(" # Boolean: Previews up to 3 lines of the description in the list."),
+            ),
+            (
+                "show_images =",
+                None,
+                None,
+                Some(
+                    " # Boolean: Draw inline images (standalone ![alt](target) lines) in the TUI journal body. Per-device, never synced.",
+                ),
             ),
             (
                 "ui_scale =",
