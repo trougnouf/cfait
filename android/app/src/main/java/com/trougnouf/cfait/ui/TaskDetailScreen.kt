@@ -4,6 +4,7 @@
 package com.trougnouf.cfait.ui
 
 import androidx.activity.compose.BackHandler
+import android.app.AlarmManager
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -54,11 +55,13 @@ import com.trougnouf.cfait.core.CfaitMobile
 import com.trougnouf.cfait.core.MobileCalendar
 import com.trougnouf.cfait.core.MobileTask
 import com.trougnouf.cfait.core.MobileRelatedTask
+import com.trougnouf.cfait.core.MobileSyntaxType
 import com.trougnouf.cfait.util.GeofenceRegistrar
 import com.trougnouf.cfait.util.LocationReminderChecker
 import com.trougnouf.cfait.util.showToast
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -108,6 +111,7 @@ fun TaskDetailScreen(
     var pendingGeoKeepOpen by remember { mutableStateOf(false) }
     var showReminderSheet by remember { mutableStateOf(false) }
     var showReminderPermissionRationale by remember { mutableStateOf(false) }
+    var showExactAlarmRationale by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -309,8 +313,25 @@ fun TaskDetailScreen(
         ReminderSheet(
             api = api,
             aliases = aliases,
+            getReminders = { findReminderTokens(api, smartInput.text.toString()) },
+            onRemove = { start, end ->
+                // Drop the token span (plus one adjacent space) and save right
+                // away, so a removed reminder cannot linger unsaved.
+                val current = smartInput.text.toString()
+                var s = start
+                var e = end
+                if (e < current.length && current[e] == ' ') e++
+                else if (s > 0 && current[s - 1] == ' ') s--
+                val newText = current.removeRange(s, e)
+                smartInput.edit {
+                    replace(0, length, newText)
+                    selection = TextRange(s.coerceAtMost(newText.length))
+                }
+                handleSaveWithGeo(newText, description.text.toString(), keepOpen = true)
+                showToast(context, context.getString(R.string.reminder_removed), Toast.LENGTH_SHORT)
+            },
             onDismiss = { showReminderSheet = false },
-            onAdd = { token, isLocation ->
+            onAdd = { token, isLocation, label ->
                 val current = smartInput.text.toString()
                 val sep = if (current.isEmpty() || current.endsWith(' ')) "" else " "
                 val newText = current + sep + token + " "
@@ -319,13 +340,25 @@ fun TaskDetailScreen(
                     selection = TextRange(newText.length)
                 }
                 showReminderSheet = false
-                // A location reminder can only fire with location access:
-                // ask now (Play builds only ask for foreground location).
-                if (isLocation &&
-                    (!LocationReminderChecker.hasLocationPermission(context) ||
-                        (!BuildConfig.PLAY_STORE_BUILD && !LocationReminderChecker.hasBackgroundLocationPermission(context)))
-                ) {
-                    showReminderPermissionRationale = true
+                // Save immediately so the reminder is never lost by backing
+                // out without saving; the alarm gets scheduled on save.
+                handleSaveWithGeo(newText, description.text.toString(), keepOpen = true)
+                showToast(context, context.getString(R.string.reminder_added, label), Toast.LENGTH_SHORT)
+                if (isLocation) {
+                    // A location reminder can only fire with location access:
+                    // ask now (Play builds only ask for foreground location).
+                    if (!LocationReminderChecker.hasLocationPermission(context) ||
+                        (!BuildConfig.PLAY_STORE_BUILD && !LocationReminderChecker.hasBackgroundLocationPermission(context))
+                    ) {
+                        showReminderPermissionRationale = true
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Without exact-alarm permission the reminder still fires,
+                    // but possibly late under Doze; offer the system settings.
+                    val alarmManager = context.getSystemService(AlarmManager::class.java)
+                    if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
+                        showExactAlarmRationale = true
+                    }
                 }
             },
         )
@@ -368,6 +401,37 @@ fun TaskDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReminderPermissionRationale = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Shown when a time-based reminder is added but exact alarms are not
+    // allowed (Android 12+): the reminder still fires, possibly late.
+    if (showExactAlarmRationale) {
+        AlertDialog(
+            onDismissRequest = { showExactAlarmRationale = false },
+            title = { Text(stringResource(R.string.exact_alarm_rationale_title)) },
+            text = { Text(stringResource(R.string.exact_alarm_rationale)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExactAlarmRationale = false
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                        context.startActivity(intent)
+                    } catch (e: Exception) {
+                        Log.w("Cfait", "Could not open exact-alarm settings", e)
+                    }
+                }) {
+                    Text(stringResource(R.string.open_settings))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExactAlarmRationale = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -1171,6 +1235,16 @@ private fun quoteValue(s: String): String =
 
 private val locationReminderRadii = listOf("100m", "300m", "500m", "1000m")
 
+/// One `rem:` token in the smart input, with its UTF-16 span (from the Rust
+/// tokenizer, so multi-word forms like `rem:2026-09-05 09:30` or
+/// `rem:in 2h 20m` are covered whole).
+private data class ReminderToken(val text: String, val start: Int, val end: Int)
+
+private fun findReminderTokens(api: CfaitMobile, input: String): List<ReminderToken> =
+    api.parseSmartString(input, false)
+        .filter { it.kind == MobileSyntaxType.REMINDER }
+        .map { ReminderToken(input.substring(it.start, it.end), it.start, it.end) }
+
 /// Bottom sheet behind the reminder (bell) button. Offers both time-based
 /// reminders (`rem:YYYY-MM-DD HH:mm`, `rem:in 1h`) and location-based ones
 /// (`rem:@@place[:leave][:Nm]`); the built token is inserted into the smart
@@ -1180,10 +1254,13 @@ private val locationReminderRadii = listOf("100m", "300m", "500m", "1000m")
 private fun ReminderSheet(
     api: CfaitMobile,
     aliases: Map<String, List<String>>,
+    getReminders: () -> List<ReminderToken>,
+    onRemove: (Int, Int) -> Unit,
     onDismiss: () -> Unit,
-    onAdd: (String, Boolean) -> Unit,
+    onAdd: (String, Boolean, String) -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(0) }
+    val reminders = getReminders()
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -1197,6 +1274,22 @@ private fun ReminderSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
+            if (reminders.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text(stringResource(R.string.reminder_current), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                reminders.forEach { r ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(r.text, modifier = Modifier.weight(1f), fontSize = 14.sp)
+                        IconButton(onClick = { onRemove(r.start, r.end) }) {
+                            NfIcon(NfIcons.CROSS, 18.sp)
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(16.dp))
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
@@ -1212,9 +1305,9 @@ private fun ReminderSheet(
             }
             Spacer(Modifier.height(16.dp))
             if (selectedTab == 0) {
-                TimeReminderTab(api = api, onAdd = { token -> onAdd(token, false) })
+                TimeReminderTab(api = api, onAdd = { token, label -> onAdd(token, false, label) })
             } else {
-                LocationReminderTab(api = api, aliases = aliases, onAdd = { token -> onAdd(token, true) })
+                LocationReminderTab(api = api, aliases = aliases, onAdd = { token -> onAdd(token, true, token) })
             }
         }
     }
@@ -1227,21 +1320,29 @@ private fun ReminderSheet(
 @Composable
 private fun TimeReminderTab(
     api: CfaitMobile,
-    onAdd: (String) -> Unit,
+    onAdd: (String, String) -> Unit,
 ) {
     val defaultTime = remember {
         val parts = api.getConfig().`defaultReminderTime`.split(":")
         (parts.getOrNull(0)?.toIntOrNull() ?: 9) to (parts.getOrNull(1)?.toIntOrNull() ?: 0)
     }
+    // Start at today's default reminder time, or tomorrow's if that has
+    // already passed, so the Add button is never born disabled.
+    val initialDateTime = remember {
+        val t = LocalTime.of(defaultTime.first, defaultTime.second)
+        var d = LocalDate.now()
+        if (!d.atTime(t).isAfter(LocalDateTime.now())) d = d.plusDays(1)
+        d to t
+    }
     val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = LocalDate.now()
+        initialSelectedDateMillis = initialDateTime.first
             .atStartOfDay(ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
     )
     val timePickerState = rememberTimePickerState(
-        initialHour = defaultTime.first,
-        initialMinute = defaultTime.second,
+        initialHour = initialDateTime.second.hour,
+        initialMinute = initialDateTime.second.minute,
     )
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -1257,7 +1358,7 @@ private fun TimeReminderTab(
     Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
         quickReminders.forEachIndexed { i, (label, token) ->
             if (i > 0) Spacer(Modifier.width(8.dp))
-            FilterChip(selected = false, onClick = { onAdd(token) }, label = { Text(label) })
+            FilterChip(selected = false, onClick = { onAdd(token, label) }, label = { Text(label) })
         }
     }
     Spacer(Modifier.height(16.dp))
@@ -1266,7 +1367,8 @@ private fun TimeReminderTab(
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
     } ?: LocalDate.now()
     val selectedTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
-    val isFuture = selectedDate.atTime(selectedTime)
+    val selectedDateTime = selectedDate.atTime(selectedTime)
+    val isFuture = selectedDateTime
         .atZone(ZoneId.systemDefault())
         .toInstant()
         .toEpochMilli() > System.currentTimeMillis()
@@ -1293,6 +1395,14 @@ private fun TimeReminderTab(
                 Text(selectedTime.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
             }
         }
+    }
+    if (!isFuture) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(R.string.reminder_time_in_past),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.Gray
+        )
     }
 
     if (showDatePicker) {
@@ -1327,10 +1437,12 @@ private fun TimeReminderTab(
     Button(
         enabled = isFuture,
         onClick = {
-            onAdd(
-                "rem:${selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)} " +
-                    selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+            val token = "rem:${selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)} " +
+                selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+            val label = selectedDateTime.format(
+                DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             )
+            onAdd(token, label)
         },
         modifier = Modifier.fillMaxWidth()
     ) {
