@@ -341,6 +341,7 @@ Tasks tagged with `is:permanent` act as endless trackers. When checked off (Comp
 *Powered by Jetpack Compose. Touch-optimized.*
 *   **Layout:** 
     *   *Top Bar:* Random Jump, Quick Filter, Search toggle, Refresh/Sync, Settings.
+*   **Accessibility:** Icon-only buttons pass a `contentDescription` to `NfIcon`, so screen readers (TalkBack) announce the action instead of the raw Nerd Font glyph.
 *   **Cursor Context Banner:** Raw text editors feature a dynamic banner that instantly resolves UIDs (`dep:`, `rel:`, `[[...]]`) into task summaries when the text cursor is placed on them.
     *   *Open resolved links:* When the caret is on a `[[wiki link]]` that resolves to an existing task, the banner becomes tappable to navigate to it (partial links still show autocomplete to finish the link). Wiki links and URLs in task titles and inline descriptions are also tappable.
     *   *Tabs:* Desktop "Sidebar" is translated into horizontal `HorizontalPager` tabs. Pull-to-refresh triggers manual sync.
