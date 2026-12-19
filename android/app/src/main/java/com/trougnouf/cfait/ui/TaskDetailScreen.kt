@@ -460,9 +460,12 @@ fun TaskDetailScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Location reminders only make sense where the smart
-                        // syntax input is shown (not on date-based journal pages).
-                        if (!(task!!.isJournal && task!!.summary.matches(journalDatePattern))) {
+                        // Reminders only make sense where the smart syntax input
+                        // is shown (not on date-based journal pages) and while
+                        // the task is not done (alarms of done tasks never fire).
+                        if (!task!!.isDone &&
+                            !(task!!.isJournal && task!!.summary.matches(journalDatePattern))
+                        ) {
                             IconButton(onClick = { showReminderSheet = true }) {
                                 NfIcon(NfIcons.BELL, 20.sp)
                             }
