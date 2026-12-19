@@ -703,7 +703,9 @@ fun NfIcon(
     val semantics = if (contentDescription != null) {
         Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
     } else {
-        Modifier
+        // Decorative icon (always paired with a text label): hide the raw
+        // glyph from screen readers, like material3's Icon does.
+        Modifier.clearAndSetSemantics { }
     }
     Text(
         text = text,
