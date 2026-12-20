@@ -2404,7 +2404,10 @@ impl CfaitMobile {
                         // Location reminders are evaluated via evaluate_location_reminders.
                         AlarmTrigger::Location { .. } => continue,
                     };
-                    if trigger_dt <= now && (now - trigger_dt).num_minutes() < 120 {
+                    if trigger_dt <= now
+                        && (now - trigger_dt).num_seconds()
+                            < crate::alarm_index::ALARM_FIRE_GRACE_SECS
+                    {
                         results.push(MobileAlarmInfo {
                             task_uid: task.uid.clone(),
                             alarm_uid: alarm.uid.clone(),
@@ -2425,7 +2428,7 @@ impl CfaitMobile {
                     let mut check_implicit = |dt: DateTime<Utc>, desc: &str, type_key: &str| {
                         if !task.has_alarm_at(dt, default_time)
                             && dt <= now
-                            && (now - dt).num_minutes() < 120
+                            && (now - dt).num_seconds() < crate::alarm_index::ALARM_FIRE_GRACE_SECS
                         {
                             let synth_id =
                                 format!("implicit_{}:|{}|{}", type_key, dt.to_rfc3339(), task.uid);

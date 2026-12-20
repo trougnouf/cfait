@@ -1551,7 +1551,12 @@ impl Task {
                 AlarmTrigger::Location { .. } => continue,
             };
 
-            if trigger_dt > now || (now - trigger_dt).num_hours() < 24 {
+            // Past triggers only count within the shared fire grace window:
+            // older ones can no longer fire, so they must not be scheduled
+            // as the "next" alarm either.
+            if trigger_dt > now
+                || (now - trigger_dt).num_seconds() < crate::alarm_index::ALARM_FIRE_GRACE_SECS
+            {
                 let ts = trigger_dt.timestamp();
                 match earliest {
                     Some(e) if ts < e => earliest = Some(ts),

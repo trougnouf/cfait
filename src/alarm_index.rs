@@ -33,6 +33,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 
+/// How long after its trigger an unacknowledged alarm may still fire
+/// (catch-up for a device that was off/asleep at trigger time). Unified
+/// across the desktop alarm actor, the alarm index and the mobile fallbacks —
+/// previously 24h on desktop vs 60-120min on Android, which produced late
+/// phantom notifications on desktop and inconsistent cross-client behavior.
+/// Fire-history retention (system.rs) must stay >= this value.
+pub const ALARM_FIRE_GRACE_SECS: i64 = 2 * 60 * 60;
+
 /// A location-based reminder entry: a task whose alarm triggers on entering
 /// (or leaving) the area around one of its named locations. Named locations
 /// resolve through the `geo:` values of location aliases; `rem:geo:lat,lon`
@@ -229,8 +237,9 @@ impl AlarmIndex {
                     };
 
                     if let Some(trigger) = trigger_dt {
-                        // Only index future alarms (or recent past within 1 hour grace period)
-                        if trigger > now || (now - trigger).num_minutes() < 60 {
+                        // Only index future alarms (or recent past within the
+                        // shared fire grace window)
+                        if trigger > now || (now - trigger).num_seconds() < ALARM_FIRE_GRACE_SECS {
                             alarms.push(AlarmIndexEntry {
                                 trigger_ms: trigger.timestamp_millis(),
                                 task_uid: task.uid.clone(),
@@ -253,8 +262,9 @@ impl AlarmIndex {
                     if !has_active_explicit {
                         // Helper to add implicit alarm
                         let mut add_implicit = |dt: DateTime<Utc>, desc: &str, type_key: &str| {
-                            // Only index future alarms (or recent past within grace period)
-                            if dt > now || (now - dt).num_minutes() < 60 {
+                            // Only index future alarms (or recent past within
+                            // the shared fire grace window)
+                            if dt > now || (now - dt).num_seconds() < ALARM_FIRE_GRACE_SECS {
                                 // Check if there's already ANY alarm (including acknowledged/dismissed)
                                 // for this task at this exact time. This prevents firing on restart
                                 // after dismissal.
@@ -329,11 +339,12 @@ impl AlarmIndex {
     }
 
     /// Queries the index for alarms that should fire now.
-    /// Returns alarms within the grace period (past 120 minutes to current time).
+    /// Returns alarms within the shared fire grace window (see
+    /// [`ALARM_FIRE_GRACE_SECS`]).
     pub fn get_firing_alarms(&self) -> Vec<AlarmIndexEntry> {
         let now = Utc::now();
         let now_ms = now.timestamp_millis();
-        let grace_period_ms = 2 * 60 * 60 * 1000; // 120 minutes in milliseconds
+        let grace_period_ms = ALARM_FIRE_GRACE_SECS * 1000;
 
         self.alarms
             .iter()
@@ -391,7 +402,7 @@ impl AlarmIndex {
     /// This helps keep the index file small over time.
     pub fn prune_old_alarms(&mut self) {
         let now_ms = Utc::now().timestamp_millis();
-        let grace_period_ms = 2 * 60 * 60 * 1000; // 120 minutes
+        let grace_period_ms = ALARM_FIRE_GRACE_SECS * 1000;
 
         self.alarms
             .retain(|alarm| now_ms - alarm.trigger_ms < grace_period_ms);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // File: ./src/system.rs
 // Background system actor for handling alarms and notifications.
+use crate::alarm_index::ALARM_FIRE_GRACE_SECS;
 use crate::config::Config; // Import Config
 use crate::context::{AppContext, StandardContext}; // Import AppContext trait
 use crate::model::{Alarm, AlarmTrigger, Task};
@@ -456,8 +457,14 @@ impl keyring_core::api::CredentialApi for Oo7Cred {
 /// File name (inside the data directory) of the persisted alarm fire history.
 const ALARM_HISTORY_FILE: &str = "alarm_history.json";
 
+/// How long a fired-alarm record is kept. Must stay >= [`ALARM_FIRE_GRACE_SECS`]
+/// so an alarm cannot re-fire inside its grace window after its record expired.
+const ALARM_HISTORY_RETENTION_SECS: i64 = 86400;
+
 /// Loads the persisted alarm fire history so alarms do not re-fire after a
-/// restart. Entries outside the fire window (24h) are dropped.
+/// restart. Entries outside the retention window are dropped. This warms the
+/// actor's in-memory fast path; the file remains the authoritative,
+/// cross-process source of truth (see [`claim_alarm_keys`]).
 fn load_alarm_history(ctx: &dyn AppContext) -> HashMap<String, i64> {
     let path = match ctx.get_data_dir() {
         Ok(dir) => dir.join(ALARM_HISTORY_FILE),
@@ -467,7 +474,7 @@ fn load_alarm_history(ctx: &dyn AppContext) -> HashMap<String, i64> {
         return HashMap::new();
     };
     let mut history: HashMap<String, i64> = serde_json::from_str(&content).unwrap_or_default();
-    let cutoff = Utc::now().timestamp() - 86400;
+    let cutoff = Utc::now().timestamp() - ALARM_HISTORY_RETENTION_SECS;
     history.retain(|_, ts| *ts >= cutoff);
     history
 }
@@ -485,6 +492,44 @@ fn save_alarm_history(ctx: &dyn AppContext, history: &HashMap<String, i64>) {
     if let Err(e) = crate::storage::LocalStorage::atomic_write(&path, json) {
         log::warn!("Failed to persist alarm history: {}", e);
     }
+}
+
+/// Atomically claim alarm keys in the shared fire-history file, returning the
+/// keys this process won (were not already recorded).
+///
+/// Two cfait processes on the same machine (e.g. GUI + TUI) evaluate the same
+/// shared task state, so without an atomic claim both would fire the same
+/// alarm and the user would get duplicate notifications. The read-check-write
+/// runs under the file lock, so exactly one process wins each key. On any
+/// lock/IO failure every key is claimed (fire anyway — a possible duplicate
+/// is better than a silently missed reminder).
+fn claim_alarm_keys(ctx: &dyn AppContext, keys: &[String]) -> HashSet<String> {
+    let mut claimed = HashSet::new();
+    let Ok(dir) = ctx.get_data_dir() else {
+        return keys.iter().cloned().collect();
+    };
+    let path = dir.join(ALARM_HISTORY_FILE);
+    let now = Utc::now().timestamp();
+    let result = crate::storage::LocalStorage::with_lock(&path, || {
+        let mut history: HashMap<String, i64> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_default();
+        history.retain(|_, ts| *ts >= now - ALARM_HISTORY_RETENTION_SECS);
+        for key in keys {
+            if !history.contains_key(key) {
+                history.insert(key.clone(), now);
+                claimed.insert(key.clone());
+            }
+        }
+        save_alarm_history(ctx, &history);
+        Ok(())
+    });
+    if result.is_err() {
+        log::warn!("Alarm history claim failed; firing without cross-process claim");
+        claimed = keys.iter().cloned().collect();
+    }
+    claimed
 }
 
 /// Decides which alarms in `entries` (sorted by trigger time) actually fire.
@@ -643,7 +688,7 @@ pub fn spawn_alarm_actor(
                         let timestamp = trigger_dt.timestamp();
 
                         if timestamp <= now.timestamp() {
-                            if (now.timestamp() - timestamp) < 86400
+                            if (now.timestamp() - timestamp) < ALARM_FIRE_GRACE_SECS
                                 && !fired_history.contains_key(&history_key)
                             {
                                 ready_to_fire.push((
@@ -706,15 +751,31 @@ pub fn spawn_alarm_actor(
                         .collect::<Vec<_>>(),
                     &last_fire_ts,
                 );
+                // Cross-process claim: alarm_history.json is the shared source
+                // of truth, so two cfait processes on this machine (e.g. GUI +
+                // TUI) evaluating the same shared task state cannot both fire
+                // the same alarm. The read-check-write is atomic under the
+                // file lock; only claimed keys may fire.
+                let claim_keys: Vec<String> =
+                    ready_to_fire.iter().map(|entry| entry.3.clone()).collect();
+                let claimed = claim_alarm_keys(&ctx, &claim_keys);
                 for ((task, alarm, _is_implicit, history_key, timestamp), fire) in
                     ready_to_fire.into_iter().zip(fire_flags)
                 {
-                    // Suppressed alarms are also recorded as fired so they
-                    // cannot re-fire later in the window.
-                    fired_history.insert(history_key, now.timestamp());
+                    // Suppressed and already-claimed alarms are recorded as
+                    // fired so they cannot re-fire later in the window.
+                    fired_history.insert(history_key.clone(), now.timestamp());
                     if !fire {
                         log::debug!(
                             "Suppressed alarm {} of task {}: triggered within 60s of a recent fire",
+                            alarm.uid,
+                            task.uid
+                        );
+                        continue;
+                    }
+                    if !claimed.contains(&history_key) {
+                        log::debug!(
+                            "Alarm {} of task {} was already fired by another process",
                             alarm.uid,
                             task.uid
                         );
@@ -775,7 +836,9 @@ pub fn spawn_alarm_actor(
                         }
                     });
                 }
-                save_alarm_history(&ctx, &fired_history);
+                // claim_alarm_keys already persisted the history under the
+                // file lock; rewriting the in-memory map here could drop
+                // entries another process claimed since our startup load.
                 continue; // Re-evaluate after firing to get next_wake_ts correct
             }
 
@@ -853,6 +916,57 @@ pub fn spawn_alarm_actor(
 mod tests {
     use super::*;
     use crate::context::TestContext;
+
+    #[test]
+    fn fire_grace_window_is_unified_and_retention_covers_it() {
+        // The whole point of the shared constant: every client uses it, and
+        // history retention must outlive it so an alarm cannot re-fire inside
+        // its own grace window after its record expired.
+        assert_eq!(ALARM_FIRE_GRACE_SECS, 2 * 60 * 60);
+        const { assert!(ALARM_HISTORY_RETENTION_SECS >= ALARM_FIRE_GRACE_SECS) };
+    }
+
+    #[test]
+    fn claim_alarm_keys_is_atomic_across_processes() {
+        let ctx = TestContext::new();
+        let keys = vec!["task-1:alarm-1".to_string(), "task-2:alarm-1".to_string()];
+
+        // First process claims both keys.
+        let first = claim_alarm_keys(&ctx, &keys);
+        assert_eq!(first.len(), 2, "first claim wins every fresh key");
+
+        // A second process (fresh in-memory state, same shared file) wins
+        // nothing — this is what prevents GUI+TUI double-firing.
+        let second = claim_alarm_keys(&ctx, &keys);
+        assert!(
+            second.is_empty(),
+            "an already-claimed key must not be claimable by another process"
+        );
+
+        // The claims persisted to the shared file.
+        let history = load_alarm_history(&ctx);
+        assert_eq!(history.len(), 2);
+    }
+
+    #[test]
+    fn claim_alarm_keys_ignores_expired_records() {
+        let ctx = TestContext::new();
+        let key = "task-1:alarm-1".to_string();
+
+        // Seed an expired record directly in the file.
+        let mut history = HashMap::new();
+        history.insert(
+            key.clone(),
+            Utc::now().timestamp() - ALARM_HISTORY_RETENTION_SECS - 60,
+        );
+        save_alarm_history(&ctx, &history);
+
+        let claimed = claim_alarm_keys(&ctx, std::slice::from_ref(&key));
+        assert!(
+            claimed.contains(&key),
+            "a record older than the retention window must not block a fresh claim"
+        );
+    }
 
     #[test]
     fn alarm_history_roundtrip() {
