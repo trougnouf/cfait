@@ -28,7 +28,18 @@ class BootWorker(
             app.dataLoaded.await()
             val api = app.api
 
+            // Pull remote state before scheduling so an alarm dismissed or
+            // completed on another device while the device was off is not
+            // fired from the stale cache. Best-effort: when offline, fall
+            // back to the cached state rather than skipping alarms entirely.
+            try {
+                api.sync()
+            } catch (e: Exception) {
+                Log.w("CfaitBootWorker", "Pre-schedule sync failed: ${e.message}")
+            }
+
             AlarmScheduler.scheduleNextAlarm(context, api)
+            AlarmScheduler.cleanupObsoleteNotifications(context, api)
             NotificationHelper.updateOngoingNotifications(context, api)
             // Proximity alerts do not survive a reboot: re-register, then also
             // run a polling evaluation in case the device moved while off.

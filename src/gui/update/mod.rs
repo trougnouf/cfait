@@ -44,7 +44,8 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
         Message::Tick => Task::none(), // Just forces a view redraw
         Message::InitBackgroundWorker(_)
         | Message::BackgroundSyncComplete(_)
-        | Message::BackgroundSyncFailed => network::handle(app, message),
+        | Message::BackgroundSyncFailed
+        | Message::AlarmSyncFetched(_) => network::handle(app, message),
 
         Message::JournalSaved => {
             crate::gui::update::common::update_journal_state(app);
@@ -379,8 +380,24 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
                     return Task::done(Message::JumpToTask(task_uid.clone()));
                 }
                 AlarmMessage::TriggerSync => {
+                    // Just-in-time sync before the alarm fires (SPECS.md):
+                    // push queued local changes, then PULL remote state so a
+                    // dismissal made on another device can still prune this
+                    // alarm before it notifies. The fetch goes through the
+                    // ctag fast path, so it costs one small PROPFIND per
+                    // calendar when nothing changed remotely.
                     if let Some(tx) = &app.bg_tx {
                         let _ = tx.try_send(crate::gui::async_ops::WorkerCommand::SyncNow);
+                    }
+                    if !app.loading
+                        && let Some(client) = app.client.clone()
+                    {
+                        app.pending_refresh_generation = app.edit_generation;
+                        let cals = app.calendars.clone();
+                        return Task::perform(
+                            crate::gui::async_ops::async_fetch_all_wrapper(client, cals),
+                            |res| Message::AlarmSyncFetched(res.map_err(|e| e.to_string())),
+                        );
                     }
                     return Task::none();
                 }

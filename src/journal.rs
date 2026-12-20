@@ -400,16 +400,27 @@ impl Journal {
         let mut task_map: HashMap<String, Task> =
             tasks.drain(..).map(|t| (t.uid.clone(), t)).collect();
 
-        for action in journal.queue {
+        // Lazy per-call index of the on-disk calendar cache, used as a merge
+        // base fallback by overlay_update (loaded at most once per call).
+        let mut cache_base: Option<HashMap<String, Task>> = None;
+        let is_remote = !calendar_href.starts_with("local://");
+
+        for action in &journal.queue {
             match action {
-                Action::Create(t) => {
+                Action::Create(t) | Action::Update(t) => {
                     if urls_match(&t.calendar_href, calendar_href) {
-                        task_map.insert(t.uid.clone(), t);
-                    }
-                }
-                Action::Update(t) => {
-                    if urls_match(&t.calendar_href, calendar_href) {
-                        task_map.insert(t.uid.clone(), t);
+                        let merged = match task_map.get(&t.uid) {
+                            Some(existing) if is_remote => overlay_update(
+                                ctx,
+                                &journal,
+                                existing,
+                                t,
+                                &mut cache_base,
+                                calendar_href,
+                            ),
+                            _ => t.clone(),
+                        };
+                        task_map.insert(t.uid.clone(), merged);
                     }
                 }
                 Action::Delete(t) => {
@@ -418,13 +429,13 @@ impl Journal {
                     }
                 }
                 Action::Move(t, new_href) => {
-                    if urls_match(&t.calendar_href, &new_href) {
+                    if urls_match(&t.calendar_href, new_href) {
                         // Same-calendar move is a no-op; leave the task in place.
                     } else if urls_match(&t.calendar_href, calendar_href) {
                         task_map.remove(&t.uid);
-                    } else if urls_match(&new_href, calendar_href) {
-                        let mut moved_task = t;
-                        moved_task.calendar_href = new_href;
+                    } else if urls_match(new_href, calendar_href) {
+                        let mut moved_task = t.clone();
+                        moved_task.calendar_href = new_href.clone();
                         task_map.insert(moved_task.uid.clone(), moved_task);
                     }
                 }
@@ -435,10 +446,92 @@ impl Journal {
     }
 }
 
+/// Acknowledgments are monotone: once an alarm is acknowledged (dismissed or
+/// snoozed) nothing ever un-acknowledges it — a snooze records a new alarm
+/// and leaves the old one acknowledged. Copy every acknowledgment the fresher
+/// state has into the queued snapshot: match by alarm uid, keep the earlier
+/// timestamp, and adopt acknowledged alarms that only exist on the fresher
+/// side (e.g. the record a remote dismissal of an implicit alarm writes).
+fn preserve_acknowledgments(queued: &Task, fresher: &Task) -> Task {
+    let mut merged = queued.clone();
+    for a_f in &fresher.alarms {
+        if a_f.acknowledged.is_none() {
+            continue;
+        }
+        match merged.alarms.iter_mut().find(|a| a.uid == a_f.uid) {
+            Some(a_q) => {
+                a_q.acknowledged = match (a_q.acknowledged, a_f.acknowledged) {
+                    (Some(q), Some(f)) => Some(q.min(f)),
+                    (None, f) => f,
+                    (q, None) => q,
+                };
+            }
+            None => merged.alarms.push(a_f.clone()),
+        }
+    }
+    merged
+}
+
+/// Merge a queued create/update snapshot over the fresher state of the same
+/// task instead of replacing it wholesale.
+///
+/// A queued snapshot can predate a change synced from another device — most
+/// importantly an alarm dismissal. Replacing the fresher task with it would
+/// resurrect the alarm in the store, the alarm index and the on-disk cache,
+/// making the notification re-fire on every sync until the queue drains (the
+/// cross-device notification ping-pong). Acknowledgments are monotone, so
+/// they are always preserved; when the snapshot's fork point can be
+/// identified (etag-matched journal base or on-disk cache entry), a full
+/// three-way merge keeps both sides' changes. The result is idempotent, so
+/// callers that apply the journal twice over the same fetch are safe.
+fn overlay_update(
+    ctx: &dyn AppContext,
+    journal: &Journal,
+    existing: &Task,
+    queued: &Task,
+    cache_base: &mut Option<HashMap<String, Task>>,
+    calendar_href: &str,
+) -> Task {
+    let preserved = preserve_acknowledgments(queued, existing);
+
+    fn clean(e: &str) -> &str {
+        e.trim_start_matches("W/").trim_matches('"')
+    }
+    if queued.etag.is_empty() || clean(&queued.etag) == clean(&existing.etag) {
+        // The fresher state is exactly what the snapshot forked from (or
+        // there is no etag to match against): the plain overlay with
+        // preserved acknowledgments is exact.
+        return preserved;
+    }
+
+    let base = journal
+        .base_for(&queued.uid)
+        .filter(|b| clean(&b.etag) == clean(&queued.etag))
+        .cloned()
+        .or_else(|| {
+            if cache_base.is_none() {
+                *cache_base = crate::cache::Cache::load(ctx, calendar_href)
+                    .ok()
+                    .map(|(tasks, _)| tasks.into_iter().map(|t| (t.uid.clone(), t)).collect());
+            }
+            cache_base
+                .as_ref()
+                .and_then(|m| m.get(&queued.uid))
+                .filter(|b| clean(&b.etag) == clean(&queued.etag))
+                .cloned()
+        });
+
+    match base {
+        Some(b) => crate::model::merge::three_way_merge(&b, queued, existing).unwrap_or(preserved),
+        None => preserved,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::TestContext;
+    use crate::model::Alarm;
 
     fn task_in(calendar_href: &str) -> Task {
         let mut task = Task::new("water the ferns", &HashMap::new(), None);
@@ -570,5 +663,142 @@ mod tests {
             "task should arrive at the target calendar"
         );
         assert_eq!(into_target[0].calendar_href, "cal://user/1/other/");
+    }
+
+    /// A task as the server holds it after another device dismissed its alarm:
+    /// newer etag, alarm acknowledged.
+    fn fetched_dismissed(calendar_href: &str, uid: &str) -> Task {
+        let mut task = task_in(calendar_href);
+        task.uid = uid.to_string();
+        task.etag = "etag-2".to_string();
+        let mut alarm = Alarm::new_absolute(chrono::Utc::now());
+        alarm.uid = "alarm-1".to_string();
+        alarm.acknowledged = Some(chrono::Utc::now());
+        task.alarms = vec![alarm];
+        task
+    }
+
+    /// The same task as a stale queued snapshot: older etag, alarm still
+    /// active, plus a local pending edit (summary).
+    fn queued_stale(calendar_href: &str, uid: &str) -> Task {
+        let mut task = task_in(calendar_href);
+        task.uid = uid.to_string();
+        task.etag = "etag-1".to_string();
+        task.summary = "water the ferns (edited offline)".to_string();
+        let mut alarm = Alarm::new_absolute(chrono::Utc::now());
+        alarm.uid = "alarm-1".to_string();
+        task.alarms = vec![alarm];
+        task
+    }
+
+    #[test]
+    fn overlay_preserves_remote_acknowledgment_and_local_edits() {
+        let ctx = TestContext::new();
+        let cal = "cal://user/1/main/";
+        let queued = queued_stale(cal, "uid-ferns");
+        Journal::push(&ctx, Action::Update(queued)).unwrap();
+
+        let mut tasks = vec![fetched_dismissed(cal, "uid-ferns")];
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+
+        assert_eq!(tasks.len(), 1);
+        let merged = &tasks[0];
+        assert!(
+            merged.alarms[0].acknowledged.is_some(),
+            "a queued snapshot predating a remote dismissal must not resurrect the alarm"
+        );
+        assert_eq!(
+            merged.summary, "water the ferns (edited offline)",
+            "the pending local edit must survive the overlay"
+        );
+    }
+
+    #[test]
+    fn overlay_adopts_remote_only_acknowledged_alarms() {
+        let ctx = TestContext::new();
+        let cal = "cal://user/1/main/";
+        // Remote dismissal of an implicit alarm writes a NEW acknowledged
+        // alarm record the queued snapshot cannot know about.
+        let mut fetched = fetched_dismissed(cal, "uid-ferns");
+        let mut record = Alarm::new_absolute(chrono::Utc::now());
+        record.uid = "implicit-dismiss-record".to_string();
+        record.acknowledged = Some(chrono::Utc::now());
+        fetched.alarms.push(record);
+
+        Journal::push(&ctx, Action::Update(queued_stale(cal, "uid-ferns"))).unwrap();
+
+        let mut tasks = vec![fetched];
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+
+        assert!(
+            tasks[0]
+                .alarms
+                .iter()
+                .any(|a| a.uid == "implicit-dismiss-record" && a.acknowledged.is_some()),
+            "the remote implicit-dismissal record must survive the overlay"
+        );
+    }
+
+    #[test]
+    fn overlay_is_idempotent() {
+        let ctx = TestContext::new();
+        let cal = "cal://user/1/main/";
+        Journal::push(&ctx, Action::Update(queued_stale(cal, "uid-ferns"))).unwrap();
+
+        let mut tasks = vec![fetched_dismissed(cal, "uid-ferns")];
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+        let once = tasks.clone();
+        // Callers such as the GUI apply the journal again over fetch results
+        // that already had it applied inside the client.
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+        assert_eq!(once, tasks, "applying the journal twice must be stable");
+    }
+
+    #[test]
+    fn overlay_three_way_merges_when_fork_point_is_known() {
+        let ctx = TestContext::new();
+        let cal = "cal://user/1/main/";
+        let queued = queued_stale(cal, "uid-ferns");
+
+        // Record the fork point: the state the queued edit was made against.
+        let mut base = task_in(cal);
+        base.uid = "uid-ferns".to_string();
+        base.etag = "etag-1".to_string();
+        let mut base_alarm = Alarm::new_absolute(chrono::Utc::now());
+        base_alarm.uid = "alarm-1".to_string();
+        base.alarms = vec![base_alarm];
+        Journal::modify(&ctx, |j| j.set_base("uid-ferns", base)).unwrap();
+
+        Journal::push(&ctx, Action::Update(queued)).unwrap();
+
+        let mut tasks = vec![fetched_dismissed(cal, "uid-ferns")];
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+
+        let merged = &tasks[0];
+        assert!(
+            merged.alarms[0].acknowledged.is_some(),
+            "three-way merge must keep the remote acknowledgment"
+        );
+        assert_eq!(
+            merged.summary, "water the ferns (edited offline)",
+            "three-way merge must keep the local edit"
+        );
+    }
+
+    #[test]
+    fn overlay_leaves_local_calendars_untouched() {
+        let ctx = TestContext::new();
+        let cal = "local://local";
+        let mut queued = queued_stale(cal, "uid-ferns");
+        queued.etag = String::new();
+        Journal::push(&ctx, Action::Update(queued.clone())).unwrap();
+
+        let mut tasks = vec![fetched_dismissed(cal, "uid-ferns")];
+        Journal::apply_to_tasks(&ctx, &mut tasks, cal);
+
+        assert_eq!(
+            tasks[0], queued,
+            "local calendars keep the plain overlay (no server state to merge)"
+        );
     }
 }

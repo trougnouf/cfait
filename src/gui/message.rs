@@ -295,6 +295,10 @@ pub enum Message {
     LocalLoaded(LocalLoadedResult),
     TasksRefreshed(Result<(String, Vec<TodoTask>), String>),
     RefreshedAll(Result<Vec<(String, Vec<TodoTask>)>, String>),
+    /// Result of the alarm actor's just-in-time pre-fire fetch. Applied
+    /// silently (no error banner, no loading state) so a background check
+    /// never interrupts the UI.
+    AlarmSyncFetched(Result<Vec<(String, Vec<TodoTask>)>, String>),
     MigrationComplete(Result<usize, String>),
     /// Result of the `:empty-trash` command (items purged, or the error).
     EmptyTrashResult(Result<usize, String>),
@@ -403,6 +407,7 @@ impl Message {
                 | Message::LocalLoaded(_)
                 | Message::TasksRefreshed(_)
                 | Message::RefreshedAll(_)
+                | Message::AlarmSyncFetched(_)
                 | Message::MigrationComplete(_)
                 | Message::EmptyTrashResult(_)
                 | Message::FontLoaded(_)

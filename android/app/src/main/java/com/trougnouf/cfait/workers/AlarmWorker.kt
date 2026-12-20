@@ -75,6 +75,12 @@ class AlarmWorker(
 
             AlarmScheduler.scheduleNextAlarm(context, api)
 
+            // The pre-alarm sync may have pulled in dismissals/dones from
+            // other devices: retract any status-bar notification they
+            // invalidated instead of leaving it up until the next periodic
+            // sync.
+            AlarmScheduler.cleanupObsoleteNotifications(context, api)
+
             // The pre-alarm sync may have pulled in changes from other
             // clients; refresh the widgets even if the UI is not open.
             updateAllTaskListWidgets(context)

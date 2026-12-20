@@ -345,9 +345,15 @@ pub async fn run(ctx: Arc<dyn AppContext>) -> Result<()> {
     loop {
         // A. Network Events
         while let Ok(event) = event_rx.try_recv() {
-            // Check for Sync Complete Status (use stable key emitted by network actor)
-            let enable_alarms =
-                matches!(event, AppEvent::Status { key: ref k, .. } if k == "ready");
+            // Check for Sync Complete Status (use stable key emitted by network actor).
+            // "ready" means the initial fetch succeeded; "sync_warning" means it
+            // failed — in both cases alarms may now fire against whatever state
+            // is loaded (fresh, or the disk cache when offline), instead of
+            // staying muted forever after a failed startup sync.
+            let enable_alarms = matches!(
+                event,
+                AppEvent::Status { key: ref k, .. } if k == "ready" || k == "sync_warning"
+            );
             let is_task_update = matches!(
                 event,
                 AppEvent::TasksLoaded(_) | AppEvent::FullStateReloaded(_)

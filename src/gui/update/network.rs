@@ -243,17 +243,16 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             }
             refresh_filtered_tasks(app);
 
-            if let Some(tx) = &app.alarm_tx {
-                let _ = tx.try_send(SystemEvent::EnableAlarms);
-            }
-
             // FIXED: Set focus to false so it doesn't steal focus from text inputs
             // when loading completes in the background.
             let scroll_cmd = scroll_to_selected(app, false);
 
             if app.error_msg.is_none() {
                 // Continue into the full fetch: loading stays up until
-                // RefreshedAll finishes.
+                // RefreshedAll finishes. Alarms stay muted until the fetch
+                // completes (or fails) so a dismissal synced from another
+                // device is already in the store before any notification can
+                // fire from the stale disk cache.
                 app.loading = true;
                 app.pending_refresh_generation = app.edit_generation;
                 Task::batch(vec![
@@ -263,6 +262,11 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     scroll_cmd,
                 ])
             } else {
+                // No fetch will follow (offline fallback): enable alarms on
+                // the disk state now.
+                if let Some(tx) = &app.alarm_tx {
+                    let _ = tx.try_send(SystemEvent::EnableAlarms);
+                }
                 // The connection failed: release the loading state now (and any
                 // refresh or external reload coalesced during it).
                 Task::batch(vec![release_loading(app), scroll_cmd])
@@ -321,6 +325,13 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.last_sync_failed = false;
             refresh_filtered_tasks(app);
 
+            // The initial fetch completed: alarms may now fire against fresh
+            // data (a dismissal synced from another device is already in the
+            // store, so its notification will not fire or will be pruned).
+            if let Some(tx) = &app.alarm_tx {
+                let _ = tx.try_send(SystemEvent::EnableAlarms);
+            }
+
             if let Some(tx) = &app.bg_tx {
                 let _ = tx.try_send(crate::gui::async_ops::WorkerCommand::SyncNow);
             }
@@ -328,10 +339,36 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             // FIXED: Do not steal focus after background sync completes
             Task::batch(vec![release_loading(app), scroll_to_selected(app, false)])
         }
+        Message::AlarmSyncFetched(Ok(results)) => {
+            // Quiet pre-fire pull requested by the alarm actor: merge the
+            // fresh state into the store so a dismissal synced from another
+            // device prunes both the ringing panel and the actor's pending
+            // alarms. Pending local edits survive via the journal overlay.
+            if app.edit_generation == app.pending_refresh_generation {
+                let mut store_data = Vec::with_capacity(results.len());
+                for (href, mut tasks) in results {
+                    Journal::apply_to_tasks(app.ctx.as_ref(), &mut tasks, &href);
+                    store_data.push((href, tasks));
+                }
+                app.store.insert_many(store_data);
+                refresh_filtered_tasks(app);
+            }
+            Task::none()
+        }
+        Message::AlarmSyncFetched(Err(e)) => {
+            log::debug!("Pre-fire fetch failed: {}", e);
+            Task::none()
+        }
         Message::RefreshedAll(Err(e)) => {
             log::error!("Sync warning (RefreshedAll): {}", e);
             app.error_msg = Some(rust_i18n::t!("sync_warning", msg = e).to_string());
             app.last_sync_failed = true;
+            // The fetch failed: enable alarms on the disk state rather than
+            // leaving them muted forever (better a possibly-stale reminder
+            // than a silently missed one).
+            if let Some(tx) = &app.alarm_tx {
+                let _ = tx.try_send(SystemEvent::EnableAlarms);
+            }
             release_loading(app)
         }
         Message::TasksRefreshed(Ok((href, mut tasks))) => {
