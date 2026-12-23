@@ -625,6 +625,7 @@ pub fn organize_hierarchy(
 /// - Lower numeric priority indicates higher importance; we invert to produce
 ///   weights where priority 1 -> weight 9, priority 9 -> weight 1.
 /// - Filters for "is:ready" criteria:
+///   * Must be actionable (not a note or journal page)
 ///   * Must not be done (Completed/Cancelled)
 ///   * Must not be explicitly OR implicitly blocked
 ///   * Must not have a future start date
@@ -638,17 +639,22 @@ pub fn select_weighted_random_index(tasks: &[Task], default_priority: u8) -> Opt
     let weights: Vec<u32> = tasks
         .iter()
         .map(|t| {
-            // 1. Must be active (not done/cancelled)
+            // 1. Must be actionable (notes and journal pages are not tasks)
+            if t.is_note_like() {
+                return 0;
+            }
+
+            // 2. Must be active (not done/cancelled)
             if t.status.is_done() {
                 return 0;
             }
 
-            // 2. Must not be blocked (explicit or inherited)
+            // 3. Must not be blocked (explicit or inherited)
             if t.is_blocked || t.is_implicitly_blocked {
                 return 0;
             }
 
-            // 3. Must not start in the future (is:ready logic)
+            // 4. Must not start in the future (is:ready logic)
             if t.is_future_start || t.is_implicitly_future {
                 return 0;
             }

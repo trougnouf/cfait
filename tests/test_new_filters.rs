@@ -613,3 +613,48 @@ fn test_random_selector_skips_implicitly_future_tasks() {
         "Should have selected ready task every time"
     );
 }
+
+#[test]
+fn test_random_selector_skips_notes_and_journals() {
+    // Random jump targets actionable tasks only: notes (is:note) and journal
+    // pages (is:journal) are non-actionable and must never be selected.
+    use cfait::store::select_weighted_random_index;
+
+    let aliases = std::collections::HashMap::new();
+
+    let mut note = Task::new("Plain bullet header", &aliases, None);
+    note.calendar_href = "cal1".to_string();
+    note.is_note = true;
+
+    let mut journal = Task::new("Wiki page", &aliases, None);
+    journal.calendar_href = "cal1".to_string();
+    journal.is_journal = true;
+
+    let mut ready_task = Task::new("Water the ferns", &aliases, None);
+    ready_task.calendar_href = "cal1".to_string();
+
+    let tasks = vec![note, journal, ready_task];
+
+    for _ in 0..100 {
+        if let Some(idx) = select_weighted_random_index(&tasks, 5) {
+            assert_eq!(idx, 2, "Should only select the actionable task");
+        } else {
+            panic!("Should always select the actionable task");
+        }
+    }
+
+    // With only non-actionable items, the selector returns None.
+    let only_notes = vec![
+        {
+            let mut t = Task::new("Another header", &aliases, None);
+            t.is_note = true;
+            t
+        },
+        {
+            let mut t = Task::new("Another page", &aliases, None);
+            t.is_journal = true;
+            t
+        },
+    ];
+    assert_eq!(select_weighted_random_index(&only_notes, 5), None);
+}
