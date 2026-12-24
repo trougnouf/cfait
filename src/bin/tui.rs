@@ -1967,6 +1967,9 @@ async fn main() -> Result<()> {
                     t.locations.join(", ")
                 );
             }
+            for line in cfait::cli::relation_lines(&store, t) {
+                println!("{}", line);
+            }
             if !t.description.is_empty() {
                 println!(
                     "\n{}:\n{}",

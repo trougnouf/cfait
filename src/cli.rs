@@ -14,6 +14,58 @@ pub fn version_string() -> String {
     }
 }
 
+/// Lines describing the tasks linked to `task`, for `cfait view`: its parent,
+/// the tasks it is blocked by, the ones it blocks, and relations in both
+/// directions. Each linked task is shown as `[x] <uid>  <summary>`, so its uid
+/// can be passed to another command. Returns no lines for an unlinked task.
+pub fn relation_lines(store: &crate::store::TaskStore, task: &crate::model::Task) -> Vec<String> {
+    let sections: [(_, Vec<String>); 5] = [
+        (
+            rust_i18n::t!("parent"),
+            task.parent_uid.iter().cloned().collect(),
+        ),
+        (rust_i18n::t!("blocked_by"), task.dependencies.clone()),
+        (
+            rust_i18n::t!("blocking_label"),
+            store
+                .get_tasks_blocking(&task.uid)
+                .into_iter()
+                .map(|(uid, _)| uid)
+                .collect(),
+        ),
+        (rust_i18n::t!("related_to_label"), task.related_to.clone()),
+        (
+            rust_i18n::t!("related_from_label"),
+            store
+                .get_tasks_related_to(&task.uid)
+                .into_iter()
+                .map(|(uid, _)| uid)
+                .collect(),
+        ),
+    ];
+
+    let mut lines = Vec::new();
+    for (label, uids) in sections {
+        if uids.is_empty() {
+            continue;
+        }
+        lines.push(label.to_string());
+        for uid in uids {
+            let done = store.is_task_done(&uid).unwrap_or(false);
+            let summary = store
+                .get_summary(&uid)
+                .unwrap_or_else(|| rust_i18n::t!("unknown_task").to_string());
+            lines.push(format!(
+                "  [{}] {}  {}",
+                if done { 'x' } else { ' ' },
+                uid,
+                summary
+            ));
+        }
+    }
+    lines
+}
+
 pub fn print_help(binary_name: &str) {
     let is_gui = binary_name.contains("gui");
 
