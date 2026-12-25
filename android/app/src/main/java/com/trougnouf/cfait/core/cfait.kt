@@ -1005,6 +1005,10 @@ internal object IntegrityCheckingUniffiLib {
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_parse_duration_string(): Int
 
+    external fun uniffi_cfait_checksum_method_cfaitmobile_parse_location_reminder_radius_m(): Int
+
+    external fun uniffi_cfait_checksum_method_cfaitmobile_parse_reminder_duration_minutes(): Int
+
     external fun uniffi_cfait_checksum_method_cfaitmobile_parse_smart_string(): Int
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_parse_snooze_target(): Int
@@ -1491,6 +1495,18 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_parse_duration_string(
         `ptr`: Long,
         `val`: RustBuffer.ByValue,
+        uniffi_out_err: Pointer,
+    ): RustBuffer.ByValue
+
+    external fun uniffi_cfait_fn_method_cfaitmobile_parse_location_reminder_radius_m(
+        `ptr`: Long,
+        `input`: RustBuffer.ByValue,
+        uniffi_out_err: Pointer,
+    ): RustBuffer.ByValue
+
+    external fun uniffi_cfait_fn_method_cfaitmobile_parse_reminder_duration_minutes(
+        `ptr`: Long,
+        `input`: RustBuffer.ByValue,
         uniffi_out_err: Pointer,
     ): RustBuffer.ByValue
 
@@ -2134,6 +2150,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_duration_string() and 0xFFFF) != 38131) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_location_reminder_radius_m() and 0xFFFF) != 9632) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_reminder_duration_minutes() and 0xFFFF) != 53642) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_parse_smart_string() and 0xFFFF) != 19417) {
@@ -3090,6 +3112,20 @@ public interface CfaitMobileInterface {
     fun `parseAliasValues`(`input`: kotlin.String): List<kotlin.String>
 
     fun `parseDurationString`(`val`: kotlin.String): kotlin.UInt?
+
+    /**
+     * Meter radius of a location-reminder modifier (`500`, `500m`); None
+     * when malformed.
+     */
+    fun `parseLocationReminderRadiusM`(`input`: kotlin.String): kotlin.UInt?
+
+    /**
+     * Total minutes of a free-form reminder duration (`2h 30m`), parsed the
+     * same way as `rem:` duration values; None when any token is
+     * unrecognized, so the reminder picker can reject typos before inserting
+     * a token whose tail would leak into the task summary.
+     */
+    fun `parseReminderDurationMinutes`(`input`: kotlin.String): kotlin.UInt?
 
     fun `parseSmartString`(
         `input`: kotlin.String,
@@ -4561,6 +4597,42 @@ open class CfaitMobile :
                     UniffiLib.uniffi_cfait_fn_method_cfaitmobile_parse_duration_string(
                         it,
                         FfiConverterString.lower(`val`),
+                        _status,
+                    )
+                }
+            },
+        )
+
+    /**
+     * Meter radius of a location-reminder modifier (`500`, `500m`); None
+     * when malformed.
+     */
+    override fun `parseLocationReminderRadiusM`(`input`: kotlin.String): kotlin.UInt? =
+        FfiConverterOptionalUInt.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_cfait_fn_method_cfaitmobile_parse_location_reminder_radius_m(
+                        it,
+                        FfiConverterString.lower(`input`),
+                        _status,
+                    )
+                }
+            },
+        )
+
+    /**
+     * Total minutes of a free-form reminder duration (`2h 30m`), parsed the
+     * same way as `rem:` duration values; None when any token is
+     * unrecognized, so the reminder picker can reject typos before inserting
+     * a token whose tail would leak into the task summary.
+     */
+    override fun `parseReminderDurationMinutes`(`input`: kotlin.String): kotlin.UInt? =
+        FfiConverterOptionalUInt.lift(
+            callWithHandle {
+                uniffiRustCall { _status ->
+                    UniffiLib.uniffi_cfait_fn_method_cfaitmobile_parse_reminder_duration_minutes(
+                        it,
+                        FfiConverterString.lower(`input`),
                         _status,
                     )
                 }

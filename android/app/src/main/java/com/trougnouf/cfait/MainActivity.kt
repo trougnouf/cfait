@@ -729,7 +729,6 @@ fun CfaitNavHost(
                     api = api,
                     uid = uid,
                     calendars = calendars,
-                    aliases = aliases,
                     onBack = {
                         navController.popBackStack()
                         refreshLists()

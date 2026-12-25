@@ -3,7 +3,7 @@
 /* Updated: Pass is_search = false to tokenizer calls in tests so highlighting logic treats these as input mode. */
 use cfait::model::{
     Task,
-    parser::{SyntaxType, expand_braces, tokenize_smart_input},
+    parser::{SyntaxType, expand_braces, parse_reminder_duration, tokenize_smart_input},
     validate_alias_integrity,
 };
 use chrono::{Duration, Local};
@@ -374,4 +374,20 @@ fn test_is_archived_search_filter() {
     let plain = store.get_task_ref("plain-page").unwrap();
     assert!(archived.matches_search_term("is:archived", &store));
     assert!(!plain.matches_search_term("is:archived", &store));
+}
+
+#[test]
+fn test_parse_reminder_duration() {
+    assert_eq!(parse_reminder_duration("2h 30m"), Some(150));
+    assert_eq!(parse_reminder_duration("2h30m"), Some(150));
+    assert_eq!(parse_reminder_duration("90m"), Some(90));
+    assert_eq!(parse_reminder_duration("2 hours"), Some(120));
+    assert_eq!(parse_reminder_duration("1d"), Some(1440));
+    // Any unrecognized token rejects the whole input (strict, unlike the
+    // lenient smart-input parser which would leak the tail into the summary).
+    assert_eq!(parse_reminder_duration(""), None);
+    assert_eq!(parse_reminder_duration("banana"), None);
+    assert_eq!(parse_reminder_duration("2h banana"), None);
+    assert_eq!(parse_reminder_duration("2h 30"), None);
+    assert_eq!(parse_reminder_duration("in 2h"), None);
 }

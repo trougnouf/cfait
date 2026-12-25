@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,7 +82,6 @@ fun TaskDetailScreen(
     api: CfaitMobile,
     uid: String,
     calendars: List<MobileCalendar>,
-    aliases: Map<String, List<String>>,
     onBack: () -> Unit,
     onSave: (String, String) -> Unit,
     onApply: (String, String) -> Unit,
@@ -312,7 +312,6 @@ fun TaskDetailScreen(
     if (showReminderSheet) {
         ReminderSheet(
             api = api,
-            aliases = aliases,
             getReminders = { findReminderTokens(api, smartInput.text.toString()) },
             onRemove = { start, end ->
                 // Drop the token span (plus one adjacent space) and save right
@@ -1248,15 +1247,14 @@ private fun findReminderTokens(api: CfaitMobile, input: String): List<ReminderTo
         .filter { it.kind == MobileSyntaxType.REMINDER }
         .map { ReminderToken(input.substring(it.start, it.end), it.start, it.end) }
 
-/// Bottom sheet behind the reminder (bell) button. Offers both time-based
-/// reminders (`rem:YYYY-MM-DD HH:mm`, `rem:in 1h`) and location-based ones
-/// (`rem:@@place[:leave][:Nm]`); the built token is inserted into the smart
-/// input by the caller.
+/// Bottom sheet behind the reminder (bell) button. Offers both location-based
+/// reminders (`rem:@@place[:leave][:Nm]`, the main use-case, shown first) and
+/// time-based ones (`rem:YYYY-MM-DD[ HH:mm]`, `rem:1h`); the built token is
+/// inserted into the smart input by the caller.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderSheet(
     api: CfaitMobile,
-    aliases: Map<String, List<String>>,
     getReminders: () -> List<ReminderToken>,
     onRemove: (Int, Int) -> Unit,
     onDismiss: () -> Unit,
@@ -1299,26 +1297,27 @@ private fun ReminderSheet(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) { Text(stringResource(R.string.reminder_tab_time)) }
+                ) { Text(stringResource(R.string.reminder_tab_place)) }
                 SegmentedButton(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) { Text(stringResource(R.string.reminder_tab_place)) }
+                ) { Text(stringResource(R.string.reminder_tab_time)) }
             }
             Spacer(Modifier.height(16.dp))
             if (selectedTab == 0) {
-                TimeReminderTab(api = api, onAdd = { token, label -> onAdd(token, false, label) })
+                LocationReminderTab(api = api, onAdd = { token -> onAdd(token, true, token) })
             } else {
-                LocationReminderTab(api = api, aliases = aliases, onAdd = { token -> onAdd(token, true, token) })
+                TimeReminderTab(api = api, onAdd = { token, label -> onAdd(token, false, label) })
             }
         }
     }
 }
 
-/// Time-based reminder tab: quick relative chips (`rem:in 15m`) plus a
-/// date/time picker producing an absolute `rem:YYYY-MM-DD HH:mm` token. The
-/// default time of day is the configured `default_reminder_time`.
+/// Time-based reminder tab: quick duration chips plus a custom duration field
+/// (bare `rem:1h` — before the task's due/start date, or from now when it has
+/// none), and an absolute date picker with an optional time (without a time
+/// the reminder fires at the configured `default_reminder_time`).
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TimeReminderTab(
@@ -1329,13 +1328,13 @@ private fun TimeReminderTab(
         val parts = api.getConfig().`defaultReminderTime`.split(":")
         (parts.getOrNull(0)?.toIntOrNull() ?: 9) to (parts.getOrNull(1)?.toIntOrNull() ?: 0)
     }
+    val defaultLocalTime = LocalTime.of(defaultTime.first, defaultTime.second)
     // Start at today's default reminder time, or tomorrow's if that has
     // already passed, so the Add button is never born disabled.
     val initialDateTime = remember {
-        val t = LocalTime.of(defaultTime.first, defaultTime.second)
         var d = LocalDate.now()
-        if (!d.atTime(t).isAfter(LocalDateTime.now())) d = d.plusDays(1)
-        d to t
+        if (!d.atTime(defaultLocalTime).isAfter(LocalDateTime.now())) d = d.plusDays(1)
+        d to defaultLocalTime
     }
     val datePickerState = rememberDatePickerState(
         initialSelectedDateMillis = initialDateTime.first
@@ -1349,11 +1348,15 @@ private fun TimeReminderTab(
     )
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var withTime by remember { mutableStateOf(true) }
+    var customDuration by remember { mutableStateOf("") }
 
+    // Bare durations: they anchor to the due/start date when the task has
+    // one and count from now otherwise (unlike `rem:in 1h`, always from now).
     val quickReminders = listOf(
-        stringResource(R.string.reminder_in_15_min) to "rem:in 15m",
-        stringResource(R.string.reminder_in_1_hour) to "rem:in 1h",
-        stringResource(R.string.reminder_in_1_day) to "rem:in 1d",
+        stringResource(R.string.reminder_quick_15_min) to "rem:15m",
+        stringResource(R.string.reminder_quick_1_hour) to "rem:1h",
+        stringResource(R.string.reminder_quick_1_day) to "rem:1d",
     )
 
     Text(stringResource(R.string.reminder_quick_label), fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -1364,13 +1367,63 @@ private fun TimeReminderTab(
             FilterChip(selected = false, onClick = { onAdd(token, label) }, label = { Text(label) })
         }
     }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        stringResource(R.string.reminder_quick_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = Color.Gray
+    )
     Spacer(Modifier.height(16.dp))
+
+    val customMinutes = remember(customDuration) {
+        customDuration.trim().takeIf { it.isNotEmpty() }
+            ?.let { api.parseReminderDurationMinutes(it) }
+    }
+    val customDurationInvalid = customDuration.isNotBlank() && customMinutes == null
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = customDuration,
+            onValueChange = { customDuration = it },
+            label = { Text(stringResource(R.string.reminder_custom_duration_label)) },
+            placeholder = { Text(stringResource(R.string.reminder_custom_duration_hint)) },
+            singleLine = true,
+            isError = customDurationInvalid,
+            supportingText = {
+                if (customDurationInvalid) {
+                    Text(stringResource(R.string.reminder_duration_invalid))
+                }
+            },
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Button(
+            enabled = customDuration.isNotBlank() && !customDurationInvalid,
+            onClick = {
+                val text = customDuration.trim()
+                onAdd("rem:$text", text)
+                customDuration = ""
+            }
+        ) {
+            Text(stringResource(R.string.reminder_add))
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+
+    Text(stringResource(R.string.reminder_absolute_label), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    Spacer(Modifier.height(4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = withTime, onCheckedChange = { withTime = it })
+        Text(stringResource(R.string.reminder_time_set_time))
+    }
+    Spacer(Modifier.height(4.dp))
 
     val selectedDate = datePickerState.selectedDateMillis?.let {
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
     } ?: LocalDate.now()
     val selectedTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
-    val selectedDateTime = selectedDate.atTime(selectedTime)
+    // Without a time the reminder fires at the default reminder time.
+    val targetTime = if (withTime) selectedTime else defaultLocalTime
+    val selectedDateTime = selectedDate.atTime(targetTime)
     val isFuture = selectedDateTime
         .atZone(ZoneId.systemDefault())
         .toInstant()
@@ -1387,17 +1440,30 @@ private fun TimeReminderTab(
                 Text(selectedDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.reminder_time_time), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(
-                onClick = { showTimePicker = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(selectedTime.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
+        if (withTime) {
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.reminder_time_time), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(selectedTime.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
+                }
             }
         }
+    }
+    if (!withTime) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(
+                R.string.reminder_time_default_hint,
+                defaultLocalTime.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.Gray
+        )
     }
     if (!isFuture) {
         Spacer(Modifier.height(4.dp))
@@ -1440,8 +1506,12 @@ private fun TimeReminderTab(
     Button(
         enabled = isFuture,
         onClick = {
-            val token = "rem:${selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)} " +
-                selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))
+            val date = selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val token = if (withTime) {
+                "rem:$date ${selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))}"
+            } else {
+                "rem:$date"
+            }
             val label = selectedDateTime.format(
                 DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             )
@@ -1455,31 +1525,40 @@ private fun TimeReminderTab(
 
 /// Location-based reminder tab: builds a `rem:@@place[:leave][:Nm]` token from
 /// a picked place, trigger event and radius, without requiring the user to
-/// know the syntax. Places come from the location aliases (plus any alias
-/// `geo:` values).
+/// know the syntax. Only places with resolvable coordinates are listed (from
+/// the `geo:` values of the location aliases) — a reminder on a place without
+/// coordinates could never fire.
 @Composable
 private fun LocationReminderTab(
     api: CfaitMobile,
-    aliases: Map<String, List<String>>,
     onAdd: (String) -> Unit,
 ) {
     val coords = remember { api.getLocationCoords() }
-    val places = remember(aliases, coords) {
-        aliases.keys.mapNotNull { k ->
-            when {
-                k.startsWith("@@") -> k.removePrefix("@@")
-                k.lowercase().startsWith("loc:") -> k.substring(4)
-                else -> null
-            }
-        }.plus(coords.keys).map { it.trim('"') }.filter { it.isNotEmpty() }.distinct().sorted()
+    val places = remember(coords) {
+        coords.keys.map { it.trim('"') }.filter { it.isNotEmpty() }.distinct().sorted()
     }
 
     var selectedPlace by remember { mutableStateOf<String?>(null) }
     var customName by remember { mutableStateOf("") }
     var onLeave by remember { mutableStateOf(false) }
-    var radius by remember { mutableStateOf<String?>(null) }
+    var presetRadius by remember { mutableStateOf<String?>(null) }
+    var customRadius by remember { mutableStateOf("") }
 
     val place = customName.trim().ifEmpty { selectedPlace.orEmpty() }
+    // A typed place name without coordinates would produce a reminder that
+    // never fires; warn instead of failing silently.
+    val customPlaceNoCoords = customName.isNotBlank() && customName.trim() !in places
+
+    val customRadiusM = remember(customRadius) {
+        customRadius.trim().takeIf { it.isNotEmpty() }
+            ?.let { api.parseLocationReminderRadiusM(it) }
+    }
+    val customRadiusInvalid = customRadius.isNotBlank() && customRadiusM == null
+    val radiusMod = when {
+        customRadiusM != null -> "${customRadiusM}m"
+        customRadius.isNotBlank() -> null
+        else -> presetRadius
+    }
 
     Text(stringResource(R.string.location_reminder_place), fontWeight = FontWeight.Bold, fontSize = 14.sp)
     Spacer(Modifier.height(4.dp))
@@ -1502,14 +1581,6 @@ private fun LocationReminderTab(
                     RadioButton(selected = selectedPlace == p, onClick = { selectedPlace = p })
                     Spacer(Modifier.width(8.dp))
                     Text("@@$p", modifier = Modifier.weight(1f))
-                    Text(
-                        stringResource(
-                            if (coords.containsKey(p)) R.string.location_reminder_has_coords
-                            else R.string.location_reminder_no_coords
-                        ),
-                        fontSize = 12.sp,
-                        color = Color.Gray
-                    )
                 }
             }
         }
@@ -1519,6 +1590,11 @@ private fun LocationReminderTab(
         onValueChange = { customName = it },
         label = { Text(stringResource(R.string.location_reminder_custom_place_hint)) },
         singleLine = true,
+        supportingText = {
+            if (customPlaceNoCoords) {
+                Text(stringResource(R.string.location_reminder_custom_no_coords))
+            }
+        },
         modifier = Modifier.fillMaxWidth()
     )
     Spacer(Modifier.height(16.dp))
@@ -1541,29 +1617,48 @@ private fun LocationReminderTab(
     Spacer(Modifier.height(4.dp))
     Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
         FilterChip(
-            selected = radius == null,
-            onClick = { radius = null },
+            selected = customRadius.isBlank() && presetRadius == null,
+            onClick = { presetRadius = null; customRadius = "" },
             label = { Text(stringResource(R.string.location_reminder_radius_default)) }
         )
         locationReminderRadii.forEach { r ->
             Spacer(Modifier.width(8.dp))
             FilterChip(
-                selected = radius == r,
-                onClick = { radius = r },
+                selected = customRadius.isBlank() && presetRadius == r,
+                onClick = { presetRadius = r; customRadius = "" },
                 label = { Text(r) }
             )
         }
     }
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = customRadius,
+        onValueChange = {
+            customRadius = it
+            if (it.isNotBlank()) presetRadius = null
+        },
+        label = { Text(stringResource(R.string.location_reminder_radius_custom_label)) },
+        placeholder = { Text(stringResource(R.string.location_reminder_radius_custom_hint)) },
+        singleLine = true,
+        isError = customRadiusInvalid,
+        supportingText = {
+            if (customRadiusInvalid) {
+                Text(stringResource(R.string.location_reminder_radius_invalid))
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
     Spacer(Modifier.height(24.dp))
 
     Button(
-        enabled = place.isNotEmpty(),
+        enabled = place.isNotEmpty() && !customRadiusInvalid,
         onClick = {
             val token = buildString {
                 append("rem:@@")
                 append(quoteValue(place))
                 if (onLeave) append(":leave")
-                radius?.let { append(":$it") }
+                radiusMod?.let { append(":$it") }
             }
             onAdd(token)
         },

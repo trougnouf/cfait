@@ -3202,6 +3202,39 @@ pub fn parse_meters(s: &str) -> Option<u32> {
     t.parse::<u32>().ok()
 }
 
+/// Parses a free-form reminder duration the way `rem:` duration values are
+/// parsed: whitespace-separated tokens sum (`2h 30m` = 150 minutes), each
+/// token being a compact duration (`2h30m`) or an amount+unit pair
+/// (`2 hours`). Returns None when any token is unrecognized, so pickers can
+/// reject the whole input instead of inserting a token whose tail would
+/// leak into the task summary.
+pub fn parse_reminder_duration(input: &str) -> Option<u32> {
+    let lex_guard = LEXICON.read().unwrap();
+    let lex = &*lex_guard;
+    let tokens: Vec<&str> = input.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut mins: u32 = 0;
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let cur = tokens[idx];
+        let next = tokens.get(idx + 1).copied();
+        if let Some(d) = parse_duration_with_lex(cur, lex) {
+            mins = mins.saturating_add(d);
+            idx += 1;
+        } else if let Some((amt, unit, extra)) =
+            parse_amount_and_unit_with_lex(cur, next, false, lex)
+        {
+            mins = mins.saturating_add(minutes_for(amt, &unit));
+            idx += 1 + extra;
+        } else {
+            return None;
+        }
+    }
+    Some(mins)
+}
+
 /// Parses the value of a location-based reminder: `@@loc1|loc2[:leave][:500m]`
 /// (a leading `loc:` is also accepted). The first `:`-separated segment holds
 /// the location list; later segments are modifiers in any order — the

@@ -1840,6 +1840,20 @@ impl CfaitMobile {
         crate::model::parser::parse_duration(&val)
     }
 
+    /// Total minutes of a free-form reminder duration (`2h 30m`), parsed the
+    /// same way as `rem:` duration values; None when any token is
+    /// unrecognized, so the reminder picker can reject typos before inserting
+    /// a token whose tail would leak into the task summary.
+    pub fn parse_reminder_duration_minutes(&self, input: String) -> Option<u32> {
+        crate::model::parser::parse_reminder_duration(&input)
+    }
+
+    /// Meter radius of a location-reminder modifier (`500`, `500m`); None
+    /// when malformed.
+    pub fn parse_location_reminder_radius_m(&self, input: String) -> Option<u32> {
+        crate::model::parser::parse_meters(&input)
+    }
+
     pub async fn add_session(&self, uid: String, input: String) -> Result<(), MobileError> {
         if let Some(session) = crate::model::parser::parse_session_input(&input) {
             let mut store = self.controller.store.lock().await;
