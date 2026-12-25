@@ -243,6 +243,9 @@ fn build_aggregate_item_row<'a>(
     icon_size: f32,
     uncolored_icon: bool,
     prefix: Option<&'static str>,
+    // Locations only: whether the location has coordinates set (shows the
+    // coordinates button, highlighted when set). None for tags.
+    has_coords: Option<bool>,
 ) -> Element<'a, Message> {
     let key = &item.full_key;
     let count = item.count;
@@ -379,13 +382,42 @@ fn build_aggregate_item_row<'a>(
 
     let indent = Space::new().width(Length::Fixed(item.depth as f32 * 15.0));
 
-    let item_row = row![indent, icon_btn, label_btn, expand_btn, focus_tooltip]
-        .spacing(3)
-        .align_y(iced::Alignment::Center)
-        .padding(iced::Padding {
-            right: 15.0,
-            ..Default::default()
-        });
+    let coords_btn: Element<'_, Message> = if let Some(has) = has_coords {
+        let color = if has {
+            Color::from_rgb(0.3, 0.7, 1.0)
+        } else {
+            Color::from_rgb(0.5, 0.5, 0.5)
+        };
+        let btn = button(icon::icon(icon::MAP_LOCATION_DOT).size(14).color(color))
+            .style(button::text)
+            .padding(2)
+            .on_press(Message::OpenLocationCoords(key.clone()));
+        tooltip(
+            btn,
+            text(rust_i18n::t!("location_coords_set")).size(12),
+            tooltip::Position::Left,
+        )
+        .style(tooltip_style)
+        .delay(Duration::from_millis(700))
+        .into()
+    } else {
+        Space::new().width(Length::Fixed(0.0)).into()
+    };
+
+    let item_row = row![
+        indent,
+        icon_btn,
+        label_btn,
+        expand_btn,
+        coords_btn,
+        focus_tooltip
+    ]
+    .spacing(3)
+    .align_y(iced::Alignment::Center)
+    .padding(iced::Padding {
+        right: 15.0,
+        ..Default::default()
+    });
 
     if matches!(kind, AggregateKind::Tag) {
         MouseArea::new(item_row)
@@ -592,6 +624,7 @@ pub fn view_sidebar_categories(app: &GuiApp) -> Element<'_, Message> {
                         16.0,
                         false,
                         prefix,
+                        None,
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -649,6 +682,7 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
         .into()
     } else {
         let theme = app.theme();
+        let coords = crate::model::parser::location_coords_from_aliases(&app.tag_aliases);
         let list = column(
             all_locs
                 .iter()
@@ -670,6 +704,7 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
                         14.0,
                         true,
                         None,
+                        Some(coords.contains_key(loc.as_str())),
                     )
                 })
                 .collect::<Vec<_>>(),

@@ -1234,6 +1234,84 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
         stack_children.push(modal_backdrop(modal_card, 0.6));
     }
 
+    // --- LOCATION COORDINATES MODAL OVERLAY ---
+    if let Some(name) = app.location_coords_target.clone() {
+        let has_coords = crate::model::parser::location_coords_from_aliases(&app.tag_aliases)
+            .contains_key(&name);
+        let input_trimmed = app.location_coords_input.trim();
+        // The `here` keyword is recognized but unresolvable without GPS
+        // (Android resolves it to the current position): say so in the hint.
+        let here_keyword = crate::model::parser::is_here_keyword(input_trimmed);
+        let input_valid = !here_keyword
+            && (input_trimmed.is_empty()
+                || crate::model::parser::parse_geo_coords(input_trimmed).is_some());
+
+        let icon_header = modal_icon_header(icon::MAP_LOCATION_DOT, Color::from_rgb(0.3, 0.7, 1.0));
+        let title =
+            modal_title(rust_i18n::t!("location_coords_title", name = name.clone()).to_string());
+
+        let hint_color = if input_valid {
+            Color::from_rgb(0.7, 0.7, 0.7)
+        } else {
+            Color::from_rgb(0.9, 0.3, 0.3)
+        };
+        let hint = text(if here_keyword {
+            rust_i18n::t!("could_not_determine_location").to_string()
+        } else if input_valid {
+            rust_i18n::t!("location_coords_hint").to_string()
+        } else {
+            rust_i18n::t!("location_coords_invalid").to_string()
+        })
+        .size(12)
+        .color(hint_color);
+
+        let input = text_input("", &app.location_coords_input)
+            .id("location_coords_input")
+            .on_input(Message::LocationCoordsInput)
+            .on_submit(Message::SubmitLocationCoords)
+            .padding(8)
+            .width(Length::Fixed(280.0));
+
+        let save_btn = button(text(rust_i18n::t!("save").to_string()).size(14))
+            .style(iced::widget::button::primary)
+            .padding([8, 16])
+            .on_press_maybe(input_valid.then_some(Message::SubmitLocationCoords));
+
+        let cancel_btn = button(text(rust_i18n::t!("cancel").to_string()).size(14))
+            .style(iced::widget::button::secondary)
+            .padding([8, 16])
+            .on_press(Message::CancelLocationCoords);
+
+        let mut controls = row![save_btn, cancel_btn].spacing(10);
+        if has_coords {
+            controls = controls.push(
+                button(text(rust_i18n::t!("location_coords_clear").to_string()).size(14))
+                    .style(iced::widget::button::secondary)
+                    .padding([8, 16])
+                    .on_press(Message::ClearLocationCoords),
+            );
+        }
+
+        let modal_content = column![
+            icon_header,
+            title,
+            Space::new().height(Length::Fixed(10.0)),
+            input,
+            hint,
+            Space::new().height(Length::Fixed(15.0)),
+            controls
+        ]
+        .spacing(5)
+        .align_x(iced::Alignment::Center);
+
+        let modal_card = container(modal_content)
+            .padding(20)
+            .width(Length::Fixed(350.0))
+            .style(|theme: &Theme| modal_card_style(0.98, theme));
+
+        stack_children.push(modal_backdrop(modal_card, 0.6));
+    }
+
     if app.blur_when_unfocused && !app.is_window_focused {
         let overlay = container(
             column![

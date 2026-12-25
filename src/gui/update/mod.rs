@@ -109,6 +109,11 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
         | Message::OpenColorPicker(_, _)
         | Message::CancelColorPicker
         | Message::SubmitColorPicker(_)
+        | Message::OpenLocationCoords(_)
+        | Message::LocationCoordsInput(_)
+        | Message::SubmitLocationCoords
+        | Message::ClearLocationCoords
+        | Message::CancelLocationCoords
         | Message::ToggleAdvancedSettings(_)
         | Message::SetLanguage(_)
         | Message::TogglePinnedAction(_, _)

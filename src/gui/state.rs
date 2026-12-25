@@ -313,6 +313,9 @@ pub struct GuiApp {
     pub remote_cals_editing: Vec<CalendarListEntry>,
     pub color_picker_active_href: Option<String>,
     pub temp_color: iced::Color,
+    // Location coordinates dialog (opened from the Locations sidebar tab)
+    pub location_coords_target: Option<String>,
+    pub location_coords_input: String,
     pub scrollable_id: iced::widget::Id,
     pub sidebar_scrollable_id: iced::widget::Id,
 
@@ -884,6 +887,8 @@ impl Default for GuiApp {
             remote_cals_editing: vec![],
             color_picker_active_href: None,
             temp_color: iced::Color::WHITE,
+            location_coords_target: None,
+            location_coords_input: String::new(),
             scrollable_id: iced::widget::Id::unique(),
             sidebar_scrollable_id: iced::widget::Id::unique(),
 

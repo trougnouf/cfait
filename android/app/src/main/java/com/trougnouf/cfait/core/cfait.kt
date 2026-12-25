@@ -1041,6 +1041,8 @@ internal object IntegrityCheckingUniffiLib {
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_set_locale(): Int
 
+    external fun uniffi_cfait_checksum_method_cfaitmobile_set_location_coords(): Int
+
     external fun uniffi_cfait_checksum_method_cfaitmobile_set_parent(): Int
 
     external fun uniffi_cfait_checksum_method_cfaitmobile_set_status_cancelled(): Int
@@ -1601,6 +1603,13 @@ internal object UniffiLib {
     external fun uniffi_cfait_fn_method_cfaitmobile_set_locale(
         `ptr`: Long,
         `locale`: RustBuffer.ByValue,
+        uniffi_out_err: Pointer,
+    ): Unit
+
+    external fun uniffi_cfait_fn_method_cfaitmobile_set_location_coords(
+        `ptr`: Long,
+        `name`: RustBuffer.ByValue,
+        `coords`: RustBuffer.ByValue,
         uniffi_out_err: Pointer,
     ): Unit
 
@@ -2204,6 +2213,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_locale() and 0xFFFF) != 5935) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_location_coords() and 0xFFFF) != 25843) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cfait_checksum_method_cfaitmobile_set_parent() and 0xFFFF) != 64595) {
@@ -3178,6 +3190,17 @@ public interface CfaitMobileInterface {
     suspend fun `setJournalDate`(`date`: kotlin.String)
 
     fun `setLocale`(`locale`: kotlin.String)
+
+    /**
+     * Sets (or clears, when `coords` is null) the coordinates of a named
+     * location. Stored as a `geo:lat,lon` value in the location's alias
+     * (`@@name`), so it syncs with the other settings; other alias values
+     * are preserved.
+     */
+    fun `setLocationCoords`(
+        `name`: kotlin.String,
+        `coords`: MobileLatLon?,
+    )
 
     suspend fun `setParent`(
         `childUid`: kotlin.String,
@@ -4898,6 +4921,27 @@ open class CfaitMobile :
                 )
             }
         }
+
+    /**
+     * Sets (or clears, when `coords` is null) the coordinates of a named
+     * location. Stored as a `geo:lat,lon` value in the location's alias
+     * (`@@name`), so it syncs with the other settings; other alias values
+     * are preserved.
+     */
+    @Throws(MobileException::class)
+    override fun `setLocationCoords`(
+        `name`: kotlin.String,
+        `coords`: MobileLatLon?,
+    ) = callWithHandle {
+        uniffiRustCallWithError(MobileException) { _status ->
+            UniffiLib.uniffi_cfait_fn_method_cfaitmobile_set_location_coords(
+                it,
+                FfiConverterString.lower(`name`),
+                FfiConverterOptionalTypeMobileLatLon.lower(`coords`),
+                _status,
+            )
+        }
+    }
 
     @Throws(MobileException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")

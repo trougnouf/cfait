@@ -398,6 +398,17 @@ fun HomeScreen(
         }
     }
 
+    // Location coordinates are stored in the location aliases, so they follow
+    // the same refreshTick cadence as tagAliases.
+    var locationCoords by remember { mutableStateOf<Map<String, MobileLatLon>>(emptyMap()) }
+    LaunchedEffect(refreshTick) {
+        try {
+            locationCoords = withContext(Dispatchers.IO) { api.getLocationCoords() }
+        } catch (e: Exception) {
+            // Ignore
+        }
+    }
+
     val searchQueryState = rememberSaveable(saver = TextFieldState.Saver) { TextFieldState() }
     val searchQuery = searchQueryState.text.toString()
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
@@ -975,6 +986,168 @@ fun HomeScreen(
             }
         } else {
             addTask(text, desc)
+        }
+    }
+
+    // --- Location coordinates dialog ---
+    var coordsDialogName by remember { mutableStateOf<String?>(null) }
+    var coordsDialogHasCoords by remember { mutableStateOf(false) }
+    val coordsInputState = remember { TextFieldState() }
+
+    // Set when a permission request is in flight, so the result can continue
+    // the action that triggered it (fill the field, or save a typed "here").
+    var pendingHereAction by remember { mutableStateOf<((Double, Double) -> Unit)?>(null) }
+
+    val coordsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions.entries.any { it.value }
+        val pending = pendingHereAction
+        pendingHereAction = null
+        scope.launch {
+            val loc = if (granted) fetchCurrentLocation(context) else null
+            if (loc != null && pending != null) {
+                pending(loc.latitude, loc.longitude)
+            } else {
+                showToast(
+                    context,
+                    context.getString(R.string.could_not_determine_location),
+                    Toast.LENGTH_SHORT
+                )
+            }
+        }
+    }
+
+    // Resolves the current GPS position (asking permission if needed) and
+    // hands the coordinates to onResolved. Shared by the "Use current
+    // location" button and by typing "here" in the field, mirroring how
+    // geo:here resolves in the task input.
+    fun withCurrentLocation(onResolved: (Double, Double) -> Unit) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasFine || hasCoarse) {
+            scope.launch {
+                val loc = fetchCurrentLocation(context)
+                if (loc != null) {
+                    onResolved(loc.latitude, loc.longitude)
+                } else {
+                    showToast(
+                        context,
+                        context.getString(R.string.could_not_determine_location),
+                        Toast.LENGTH_SHORT
+                    )
+                }
+            }
+        } else {
+            pendingHereAction = onResolved
+            coordsPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    fun fillCoordsWithCurrentLocation() {
+        withCurrentLocation { lat, lon ->
+            coordsInputState.setTextAndPlaceCursorAtEnd("$lat, $lon")
+        }
+    }
+
+    fun openCoordsDialog(name: String) {
+        scope.launch(Dispatchers.IO) {
+            val existing = try {
+                api.resolveLocationCoords(name)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+            // TextFieldState edits notify the IME, so they must run on the main thread.
+            withContext(Dispatchers.Main) {
+                coordsInputState.setTextAndPlaceCursorAtEnd(
+                    existing?.let { "${it.lat}, ${it.lon}" } ?: ""
+                )
+                coordsDialogHasCoords = existing != null
+                coordsDialogName = name
+            }
+        }
+    }
+
+    fun persistLocationCoords(name: String, lat: Double, lon: Double) {
+        scope.launch(Dispatchers.IO) {
+            activeOpCount++
+            try {
+                api.setLocationCoords(name, MobileLatLon(lat, lon))
+                locationCoords = api.getLocationCoords()
+                coordsDialogName = null
+                showToast(
+                    context,
+                    context.getString(R.string.location_coords_saved, name),
+                    Toast.LENGTH_SHORT
+                )
+                updateTaskList()
+                onDataChanged()
+                triggerBackgroundSync(context, api)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                showToast(context, context.getString(R.string.error_general, e.message ?: ""), Toast.LENGTH_SHORT)
+            } finally {
+                checkSyncStatus()
+                activeOpCount--
+            }
+        }
+    }
+
+    fun saveLocationCoords(name: String) {
+        val raw = coordsInputState.text.toString().trim()
+        // Typing "here" (like geo:here in the task input) resolves to the
+        // current GPS position before saving.
+        if (raw.equals("here", ignoreCase = true) || raw.equals("geo:here", ignoreCase = true)) {
+            withCurrentLocation { lat, lon -> persistLocationCoords(name, lat, lon) }
+            return
+        }
+        val parts = raw.split(',')
+        val lat = parts.getOrNull(0)?.trim()?.toDoubleOrNull()
+        val lon = parts.getOrNull(1)?.trim()?.toDoubleOrNull()
+        if (parts.size != 2 || lat == null || lon == null
+            || lat !in -90.0..90.0 || lon !in -180.0..180.0
+        ) {
+            showToast(context, context.getString(R.string.location_coords_invalid), Toast.LENGTH_SHORT)
+            return
+        }
+        persistLocationCoords(name, lat, lon)
+    }
+
+    fun clearLocationCoords(name: String) {
+        scope.launch(Dispatchers.IO) {
+            activeOpCount++
+            try {
+                api.setLocationCoords(name, null)
+                locationCoords = api.getLocationCoords()
+                coordsDialogName = null
+                showToast(
+                    context,
+                    context.getString(R.string.location_coords_cleared, name),
+                    Toast.LENGTH_SHORT
+                )
+                updateTaskList()
+                onDataChanged()
+                triggerBackgroundSync(context, api)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                showToast(context, context.getString(R.string.error_general, e.message ?: ""), Toast.LENGTH_SHORT)
+            } finally {
+                checkSyncStatus()
+                activeOpCount--
+            }
         }
     }
 
@@ -1612,6 +1785,44 @@ fun HomeScreen(
         )
     }
 
+    if (coordsDialogName != null) {
+        val name = coordsDialogName!!
+        AlertDialog(
+            onDismissRequest = { coordsDialogName = null },
+            title = { Text(stringResource(R.string.location_coords_title, name)) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        state = coordsInputState,
+                        placeholder = { Text(stringResource(R.string.location_coords_hint)) },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = { fillCoordsWithCurrentLocation() }) {
+                        Text(stringResource(R.string.location_coords_use_current))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { saveLocationCoords(name) }) {
+                    Text(stringResource(R.string.location_coords_set))
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (coordsDialogHasCoords) {
+                        TextButton(onClick = { clearLocationCoords(name) }) {
+                            Text(stringResource(R.string.location_coords_clear))
+                        }
+                    }
+                    TextButton(onClick = { coordsDialogName = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            }
+        )
+    }
+
     if (showExportDestDialog) {
         AlertDialog(
             onDismissRequest = { showExportDestDialog = false; exportSourceHref = null },
@@ -1966,6 +2177,7 @@ fun HomeScreen(
                                 val isSelected = filterLocations.contains(loc.name)
                                 val iconStr = if (isSelected) NfIcons.CHECK_CIRCLE else NfIcons.MAP_PIN
                                 val itemColor = if (isSelected) Color(0xFFFFB300) else Color.Gray
+                                val hasCoords = locationCoords.containsKey(loc.name)
 
                                 CompactTagRow(
                                     name = loc.name, count = loc.count.toInt(),
@@ -1987,7 +2199,20 @@ fun HomeScreen(
                                             api.dispatch(AppIntent.ToggleLocationCollapse(loc.name))
                                         }
                                     },
-                                    isTag = false
+                                    isTag = false,
+                                    onLongClick = { openCoordsDialog(loc.name) },
+                                    trailingContent = {
+                                        IconButton(
+                                            onClick = { openCoordsDialog(loc.name) },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            NfIcon(
+                                                NfIcons.MAP_LOCATION_DOT, 14.sp,
+                                                if (hasCoords) MaterialTheme.colorScheme.primary else Color.Gray,
+                                                contentDescription = stringResource(R.string.location_coords_set)
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         } else if (sidebarTab == 3) {

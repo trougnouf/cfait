@@ -2004,6 +2004,78 @@ pub fn location_coords_from_aliases(
     out
 }
 
+/// Sets (or clears, when `coords` is `None`) the coordinates of a named
+/// location by writing a `geo:lat,lon` value into its location alias.
+/// Existing alias values (tags, locations, reminders, colors, ...) are
+/// preserved; an alias left empty by a clear is removed entirely.
+/// Returns the alias key that was written.
+pub fn set_location_coords(
+    aliases: &mut HashMap<String, Vec<String>>,
+    name: &str,
+    coords: Option<(f64, f64)>,
+) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Location name is empty.".to_string());
+    }
+    if let Some((lat, lon)) = coords
+        && parse_geo_coords(&format!("geo:{},{}", lat, lon)).is_none()
+    {
+        return Err(format!("Invalid coordinates: {},{}", lat, lon));
+    }
+
+    // Reuse the existing alias key for this location when there is one (any
+    // accepted spelling: `@@name`, `loc:name`, quoted variants), so the
+    // coordinates never fork into a duplicate alias.
+    let key = aliases
+        .keys()
+        .find(|k| {
+            let lower = k.to_lowercase();
+            // "loc:" is ASCII, so slicing the original at this byte length is safe.
+            let n = if let Some(n) = k.strip_prefix("@@") {
+                n
+            } else if lower.starts_with("loc:") {
+                &k[4..]
+            } else {
+                return false;
+            };
+            strip_quotes(n) == name
+        })
+        .cloned()
+        .unwrap_or_else(|| format!("@@{}", name));
+
+    let mut values = aliases.remove(&key).unwrap_or_default();
+    // Drop any previous coordinate value (`geo:` prefixed or bare lat,lon).
+    values.retain(|v| parse_geo_coords(v).is_none());
+    match coords {
+        Some((lat, lon)) => values.push(format!("geo:{},{}", lat, lon)),
+        None if values.is_empty() => return Ok(key),
+        None => {}
+    }
+    aliases.insert(key.clone(), values);
+    Ok(key)
+}
+
+/// Returns true when an alias value list expands into other tags or
+/// locations (`#tag`, `@@loc`, `loc:loc` values). Aliases that only carry
+/// metadata (`geo:`, `rem:`, `col:`, `!n`) are not shorthands: hiding them
+/// would make the sidebar entry vanish with nothing to see instead.
+pub fn alias_expands_to_targets(values: &[String]) -> bool {
+    values.iter().any(|v| {
+        let t = v.trim_start();
+        t.starts_with('#') || t.starts_with("@@") || t.to_lowercase().starts_with("loc:")
+    })
+}
+
+/// Returns true when `input` is the `here` keyword (`here` or `geo:here`,
+/// case-insensitive). Clients with location access resolve it to the
+/// current GPS position when defining coordinates, like `geo:here` in the
+/// task input on Android; desktop clients cannot resolve it and say so.
+pub fn is_here_keyword(input: &str) -> bool {
+    let t = input.trim();
+    t.eq_ignore_ascii_case("here") || t.eq_ignore_ascii_case("geo:here")
+}
+
 pub fn parse_amount_and_unit(
     first: &str,
     second: Option<&str>,
@@ -5146,5 +5218,118 @@ mod brace_expansion_tests {
         // overflows the default 8MB stack and aborts the process.
         let deep = format!("a{}x{}", "{{{{".repeat(50_000), "}}}}".repeat(50_000));
         let _ = expand_braces(&deep);
+    }
+}
+
+#[cfg(test)]
+mod location_coords_tests {
+    use super::*;
+
+    #[test]
+    fn set_coords_creates_location_alias() {
+        let mut aliases = HashMap::new();
+        let key = set_location_coords(&mut aliases, "home", Some((50.1953, 4.5353))).unwrap();
+        assert_eq!(key, "@@home");
+        assert_eq!(
+            aliases.get("@@home"),
+            Some(&vec!["geo:50.1953,4.5353".to_string()])
+        );
+        let coords = location_coords_from_aliases(&aliases);
+        assert_eq!(coords.get("home"), Some(&(50.1953, 4.5353)));
+    }
+
+    #[test]
+    fn set_coords_preserves_other_alias_values() {
+        let mut aliases = HashMap::from([(
+            "@@aldi".to_string(),
+            vec![
+                "#groceries:aldi".to_string(),
+                "geo:1.0,2.0".to_string(),
+                "rem:@@aldi:500m".to_string(),
+            ],
+        )]);
+        set_location_coords(&mut aliases, "aldi", Some((50.1953, 4.5353))).unwrap();
+        let values = aliases.get("@@aldi").unwrap();
+        assert!(values.contains(&"#groceries:aldi".to_string()));
+        assert!(values.contains(&"rem:@@aldi:500m".to_string()));
+        assert_eq!(
+            values
+                .iter()
+                .filter(|v| v.starts_with("geo:"))
+                .collect::<Vec<_>>(),
+            vec!["geo:50.1953,4.5353"]
+        );
+    }
+
+    #[test]
+    fn set_coords_reuses_existing_key_spelling() {
+        // A `loc:`-prefixed key must be reused, not duplicated as `@@name`.
+        let mut aliases =
+            HashMap::from([("loc:home".to_string(), vec!["geo:1.0,2.0".to_string()])]);
+        let key = set_location_coords(&mut aliases, "home", Some((3.0, 4.0))).unwrap();
+        assert_eq!(key, "loc:home");
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases.get("loc:home"), Some(&vec!["geo:3,4".to_string()]));
+    }
+
+    #[test]
+    fn clear_coords_removes_geo_value_and_empty_alias() {
+        let mut aliases =
+            HashMap::from([("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()])]);
+        set_location_coords(&mut aliases, "home", None).unwrap();
+        assert!(!aliases.contains_key("@@home"), "emptied alias is removed");
+
+        // Clearing a alias that carries other values keeps them.
+        let mut aliases = HashMap::from([(
+            "@@home".to_string(),
+            vec!["#house".to_string(), "geo:50.1953,4.5353".to_string()],
+        )]);
+        set_location_coords(&mut aliases, "home", None).unwrap();
+        assert_eq!(aliases.get("@@home"), Some(&vec!["#house".to_string()]));
+    }
+
+    #[test]
+    fn set_coords_rejects_invalid_input() {
+        let mut aliases = HashMap::new();
+        assert!(set_location_coords(&mut aliases, "", Some((1.0, 2.0))).is_err());
+        assert!(set_location_coords(&mut aliases, "home", Some((91.0, 0.0))).is_err());
+        assert!(set_location_coords(&mut aliases, "home", Some((0.0, 181.0))).is_err());
+        assert!(aliases.is_empty());
+    }
+
+    #[test]
+    fn alias_expands_to_targets_distinguishes_metadata_only_aliases() {
+        assert!(alias_expands_to_targets(&[
+            "#groceries".to_string(),
+            "geo:1.0,2.0".to_string()
+        ]));
+        assert!(alias_expands_to_targets(&["@@garden".to_string()]));
+        assert!(alias_expands_to_targets(&["loc:clinic".to_string()]));
+        assert!(!alias_expands_to_targets(&[
+            "geo:50.1953,4.5353".to_string(),
+            "rem:@@home:500m".to_string(),
+            "col:wl".to_string(),
+            "!4".to_string(),
+        ]));
+        assert!(!alias_expands_to_targets(&[]));
+    }
+}
+
+#[cfg(test)]
+mod here_keyword_tests {
+    use super::*;
+
+    #[test]
+    fn here_keyword_recognition() {
+        assert!(is_here_keyword("here"));
+        assert!(is_here_keyword("Here"));
+        assert!(is_here_keyword("geo:here"));
+        assert!(is_here_keyword("GEO:HERE"));
+        assert!(is_here_keyword("  geo:here  "));
+        assert!(!is_here_keyword(""));
+        assert!(!is_here_keyword("50.1953, 4.5353"));
+        assert!(!is_here_keyword("home"));
+        assert!(!is_here_keyword("geo:50.1,4.2"));
+        assert!(!is_here_keyword("where"));
     }
 }

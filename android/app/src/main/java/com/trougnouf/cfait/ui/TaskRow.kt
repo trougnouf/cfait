@@ -654,6 +654,7 @@ fun TaskRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CompactTagRow(
     name: String,
@@ -667,7 +668,9 @@ fun CompactTagRow(
     hasChildren: Boolean = false,
     isExpanded: Boolean = false,
     onToggleCollapse: (() -> Unit)? = null,
-    isTag: Boolean = true
+    isTag: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     val bg = if (isSelected) color.copy(alpha = 0.15f) else Color.Transparent
     val indent = (depth * 12).dp
@@ -678,7 +681,13 @@ fun CompactTagRow(
                 .fillMaxWidth()
                 .height(36.dp)
                 .background(bg, RoundedCornerShape(4.dp))
-                .clickable { onClick() }
+                .then(
+                    if (onLongClick != null) {
+                        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    } else {
+                        Modifier.clickable { onClick() }
+                    }
+                )
                 .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -689,6 +698,11 @@ fun CompactTagRow(
         Spacer(Modifier.width(12.dp))
         Text(name, fontSize = 14.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
         if (count != null) Text("$count", fontSize = 12.sp, color = Color.Gray)
+
+        if (trailingContent != null) {
+            Spacer(Modifier.width(8.dp))
+            trailingContent()
+        }
 
         if (hasChildren && onToggleCollapse != null) {
             Spacer(Modifier.width(8.dp))

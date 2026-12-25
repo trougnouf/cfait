@@ -63,6 +63,44 @@ fn reset_alias_inputs(app: &mut GuiApp) {
     app.alias_input_values.clear();
 }
 
+/// Applies the location coordinates dialog input for `name`: parses
+/// "lat, lon" (empty input clears the coordinates), writes the geo: value
+/// into the location's alias through the core helper, and persists the
+/// config (which also syncs the settings payload to other devices).
+fn submit_location_coords(app: &mut GuiApp, name: &str, input: &str) -> Task<Message> {
+    let input = input.trim();
+    if crate::model::parser::is_here_keyword(input) {
+        // The GUI has no GPS to resolve the keyword with (Android resolves
+        // it to the current position); recognize it and say so honestly.
+        app.error_msg = Some(rust_i18n::t!("could_not_determine_location").to_string());
+        return Task::none();
+    }
+    let coords = if input.is_empty() {
+        None
+    } else {
+        match crate::model::parser::parse_geo_coords(input) {
+            Some(c) => Some(c),
+            None => {
+                app.error_msg = Some(rust_i18n::t!("location_coords_invalid").to_string());
+                return Task::none();
+            }
+        }
+    };
+    if let Err(e) = crate::model::set_location_coords(&mut app.tag_aliases, name, coords) {
+        app.error_msg = Some(e);
+        return Task::none();
+    }
+    save_config(app);
+    app.location_coords_target = None;
+    app.location_coords_input.clear();
+    let msg = if coords.is_some() {
+        rust_i18n::t!("location_coords_saved", name = name).to_string()
+    } else {
+        rust_i18n::t!("location_coords_cleared", name = name).to_string()
+    };
+    flash_info_message(app, msg)
+}
+
 /// Clear the goal editor form back to its defaults.
 fn reset_goal_inputs(app: &mut GuiApp) {
     app.editing_goal_key = None;
@@ -1339,6 +1377,40 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                 }
             }
             app.color_picker_active_href = None;
+            Task::none()
+        }
+        Message::OpenLocationCoords(name) => {
+            app.location_coords_target = Some(name.clone());
+            app.location_coords_input =
+                crate::model::parser::location_coords_from_aliases(&app.tag_aliases)
+                    .get(&name)
+                    .map(|(lat, lon)| format!("{}, {}", lat, lon))
+                    .unwrap_or_default();
+            app.error_msg = None;
+            // Focus the field so the user can type (or press Enter to
+            // submit) immediately.
+            iced::widget::operation::focus(iced::widget::Id::new("location_coords_input"))
+        }
+        Message::LocationCoordsInput(v) => {
+            app.location_coords_input = v;
+            Task::none()
+        }
+        Message::SubmitLocationCoords => {
+            let Some(name) = app.location_coords_target.clone() else {
+                return Task::none();
+            };
+            let input = app.location_coords_input.clone();
+            submit_location_coords(app, &name, &input)
+        }
+        Message::ClearLocationCoords => {
+            let Some(name) = app.location_coords_target.clone() else {
+                return Task::none();
+            };
+            submit_location_coords(app, &name, "")
+        }
+        Message::CancelLocationCoords => {
+            app.location_coords_target = None;
+            app.location_coords_input.clear();
             Task::none()
         }
         Message::AddRemoteCalendar => {

@@ -519,6 +519,9 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             // Use cached locations derived from the last filter() call instead of
             // scanning the store here.
             let all_locs = &state.cached_locations;
+            // Location name -> coordinates, to mark the locations that have
+            // a geo: value in their alias.
+            let coords = crate::model::parser::location_coords_from_aliases(&state.tag_aliases);
             let mut items: Vec<ListItem> = Vec::new();
             if all_locs.is_empty() {
                 items.push(ListItem::new(Line::from(Span::styled(
@@ -538,12 +541,19 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     } else {
                         Span::raw("")
                     };
+                    // Same map-marker glyph the task list uses for geo.
+                    let coords_span = if coords.contains_key(item.full_key.as_str()) {
+                        Span::styled(" \u{ee69}", Style::default().fg(pal.due))
+                    } else {
+                        Span::raw("")
+                    };
                     let spans = vec![
                         Span::raw(indent),
                         Span::raw(selected),
                         tree_icon_span,
                         Span::styled(" @@", Style::default().fg(pal.location)),
                         Span::raw(format!("{} ({})", item.display_name, item.count)),
+                        coords_span,
                     ];
                     ListItem::new(Line::from(spans))
                 }));
@@ -2023,7 +2033,8 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         | InputMode::EditingTree(_)
         | InputMode::AddingSession
         | InputMode::EditingSession(_, _)
-        | InputMode::JumpingToDate => {
+        | InputMode::JumpingToDate
+        | InputMode::EditingLocationCoords(_) => {
             // Determine input title and color. If filters are the culprit, make search show red.
             let (mut title_str, prefix, color) = match state.mode {
                 InputMode::Searching => {
@@ -2067,6 +2078,20 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 InputMode::AddingSession => (" Log Time ".to_string(), "> ", pal.success),
                 InputMode::EditingSession(_, _) => (" Edit Time ".to_string(), "> ", pal.warning),
                 InputMode::JumpingToDate => (" Go to Date ".to_string(), "> ", pal.warning),
+                InputMode::EditingLocationCoords(ref name) => {
+                    // On rejected input the title itself carries the error
+                    // (in red) — the status line is hidden while a prompt
+                    // is open, so this is the only visible feedback.
+                    if state.location_coords_error {
+                        (format!(" {} ", state.message), "> ", pal.danger)
+                    } else {
+                        (
+                            format!(" {} ", rust_i18n::t!("location_coords_title", name = name)),
+                            "> ",
+                            pal.location,
+                        )
+                    }
+                }
                 _ => (
                     format!(" {} ", rust_i18n::t!("mode_create")),
                     "> ",

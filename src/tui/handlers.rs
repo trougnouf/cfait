@@ -99,6 +99,55 @@ fn delete_goal_at(state: &mut AppState, idx: usize) {
     }
 }
 
+/// Applies the coordinates prompt input for the location `name`: parses
+/// "lat, lon" (empty input clears the coordinates), writes the geo: value
+/// into the location's alias through the core helper, and persists the
+/// config. On bad input the prompt stays open so the entry can be fixed.
+fn submit_location_coords(state: &mut AppState, name: &str, input: &str) {
+    let input = input.trim();
+    if crate::model::parser::is_here_keyword(input) {
+        // The TUI has no GPS to resolve the keyword with (Android resolves
+        // it to the current position); recognize it and say so honestly.
+        state.location_coords_error = true;
+        state.message = rust_i18n::t!("could_not_determine_location").to_string();
+        return;
+    }
+    let coords = if input.is_empty() {
+        None
+    } else {
+        match crate::model::parser::parse_geo_coords(input) {
+            Some(c) => Some(c),
+            None => {
+                // Keep the prompt open and flag the error so the footer
+                // input title shows it in red until the user types again.
+                state.location_coords_error = true;
+                state.message = rust_i18n::t!("location_coords_invalid").to_string();
+                return;
+            }
+        }
+    };
+    if let Err(e) = crate::model::set_location_coords(&mut state.tag_aliases, name, coords) {
+        state.location_coords_error = true;
+        state.message = e;
+        return;
+    }
+    state.location_coords_error = false;
+    if let Ok(mut cfg) = Config::load(state.ctx.as_ref()) {
+        let old = cfg.clone();
+        cfg.tag_aliases = state.tag_aliases.clone();
+        cfg.update_sync_timestamp_if_changed(&old);
+        let _ = cfg.save(state.ctx.as_ref());
+    }
+    state.mode = InputMode::Normal;
+    state.reset_input();
+    state.message = if coords.is_some() {
+        rust_i18n::t!("location_coords_saved", name = name).to_string()
+    } else {
+        rust_i18n::t!("location_coords_cleared", name = name).to_string()
+    };
+    state.refresh_filtered_view();
+}
+
 /// Delete a journal page (task) and clear the editing pointer if it targeted it.
 fn delete_journal_page(state: &mut AppState, uid: String, action_tx: &Sender<Action>) {
     dispatch_intent_tui(
@@ -2754,6 +2803,30 @@ pub async fn handle_key_event(
             KeyCode::Right => state.move_cursor_right(),
             _ => {}
         },
+        InputMode::EditingLocationCoords(ref name) => match key.code {
+            KeyCode::Enter => {
+                let name = name.clone();
+                let input = state.input_buffer.clone();
+                submit_location_coords(state, &name, &input);
+            }
+            KeyCode::Esc => {
+                state.mode = InputMode::Normal;
+                state.reset_input();
+                state.location_coords_error = false;
+                state.message = String::new();
+            }
+            KeyCode::Char(c) => {
+                state.location_coords_error = false;
+                state.enter_char(c);
+            }
+            KeyCode::Backspace => {
+                state.location_coords_error = false;
+                state.delete_char();
+            }
+            KeyCode::Left => state.move_cursor_left(),
+            KeyCode::Right => state.move_cursor_right(),
+            _ => {}
+        },
         InputMode::Normal => match key.code {
             KeyCode::Char('n') | KeyCode::Char('N')
                 if key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -3284,6 +3357,30 @@ pub async fn handle_key_event(
                     } else {
                         state.message = rust_i18n::t!("error_no_location").to_string();
                     }
+                }
+            }
+            // Set the GPS coordinates of the selected location (locations
+            // tab, sidebar focus). 'g' opens a task's geo: link; 'G' edits
+            // the location's own coordinates.
+            KeyCode::Char('G') => {
+                if state.active_focus == Focus::Sidebar
+                    && state.sidebar_mode == SidebarMode::Locations
+                    && let Some(idx) = state.cal_state.selected()
+                    && let Some(item) = state.cached_locations.get(idx)
+                {
+                    let name = item.full_key.clone();
+                    // Pre-fill with the current coordinates, if any, so the
+                    // prompt doubles as an editor; submitting empty input
+                    // clears them.
+                    state.input_buffer =
+                        crate::model::parser::location_coords_from_aliases(&state.tag_aliases)
+                            .get(&name)
+                            .map(|(lat, lon)| format!("{}, {}", lat, lon))
+                            .unwrap_or_default();
+                    state.cursor_position = state.input_buffer.chars().count();
+                    state.location_coords_error = false;
+                    state.mode = InputMode::EditingLocationCoords(name);
+                    state.message = rust_i18n::t!("location_coords_prompt").to_string();
                 }
             }
             KeyCode::Char('o') => {
@@ -4743,5 +4840,107 @@ mod tests {
         let task = state.store.get_task_ref(&uid).unwrap();
         assert_eq!(task.status, TaskStatus::NeedsAction);
         assert!(task.alarms.is_empty());
+    }
+
+    /// Appends the "home" row to the cached locations list and selects it
+    /// (a submit refreshes the list from the store, so tests re-add the row
+    /// and re-anchor the selection as needed).
+    fn push_home_location(state: &mut AppState) {
+        state.cached_locations.push(crate::store::AggregateItem {
+            full_key: "home".to_string(),
+            display_name: "home".to_string(),
+            count: 1,
+            depth: 0,
+            has_children: false,
+            is_expanded: false,
+        });
+        state
+            .cal_state
+            .select(Some(state.cached_locations.len() - 1));
+    }
+
+    /// State with the locations tab focused on a single "home" entry.
+    fn location_coords_state() -> (AppState, tokio::sync::mpsc::Sender<Action>) {
+        let ctx = std::sync::Arc::new(crate::context::TestContext::new());
+        let mut state = AppState::new_with_ctx(ctx);
+        state.sidebar_mode = SidebarMode::Locations;
+        state.active_focus = Focus::Sidebar;
+        push_home_location(&mut state);
+        let (tx, _rx) = tokio::sync::mpsc::channel::<Action>(16);
+        (state, tx)
+    }
+
+    #[tokio::test]
+    async fn location_coords_key_opens_prefilled_prompt() {
+        let (mut state, tx) = location_coords_state();
+        state
+            .tag_aliases
+            .insert("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]);
+        handle_key_event(key(KeyCode::Char('G'), KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(
+            &state.mode,
+            InputMode::EditingLocationCoords(name) if name == "home"
+        ));
+        // The current coordinates pre-fill the buffer for editing.
+        assert_eq!(state.input_buffer, "50.1953, 4.5353");
+    }
+
+    #[tokio::test]
+    async fn location_coords_submit_saves_then_clears() {
+        let (mut state, tx) = location_coords_state();
+        // Save the coordinates of the garden shed.
+        handle_key_event(key(KeyCode::Char('G'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer = "50.1953, 4.5353".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::Normal));
+        assert_eq!(
+            state.tag_aliases.get("@@home").map(|v| v.as_slice()),
+            Some(&["geo:50.1953,4.5353".to_string()][..])
+        );
+        assert!(state.message.contains("home"));
+
+        // Re-open the prompt: the saved coordinates pre-fill the buffer.
+        // The submit refreshed the locations list from the (empty) store,
+        // so re-add the row first.
+        push_home_location(&mut state);
+        handle_key_event(key(KeyCode::Char('G'), KeyModifiers::NONE), &mut state, &tx).await;
+        assert_eq!(state.input_buffer, "50.1953, 4.5353");
+        // Submitting empty input clears them; the emptied alias is removed.
+        state.input_buffer.clear();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::Normal));
+        assert!(!state.tag_aliases.contains_key("@@home"));
+        assert!(state.message.contains("home"));
+    }
+
+    #[tokio::test]
+    async fn location_coords_invalid_input_keeps_prompt_open() {
+        let (mut state, tx) = location_coords_state();
+        handle_key_event(key(KeyCode::Char('G'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer = "north of the compost heap".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::EditingLocationCoords(_)));
+        assert!(!state.tag_aliases.contains_key("@@home"));
+        // The error is flagged for the footer title, and typing clears it.
+        assert!(state.location_coords_error);
+        handle_key_event(key(KeyCode::Char('5'), KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(!state.location_coords_error);
+    }
+
+    #[tokio::test]
+    async fn location_coords_here_keyword_reports_no_gps() {
+        // The TUI has no GPS: the keyword is recognized but cannot be
+        // resolved (Android resolves it to the current position).
+        let (mut state, tx) = location_coords_state();
+        handle_key_event(key(KeyCode::Char('G'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer = "here".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::EditingLocationCoords(_)));
+        assert!(state.location_coords_error);
+        assert!(!state.tag_aliases.contains_key("@@home"));
+        assert_eq!(
+            state.message,
+            rust_i18n::t!("could_not_determine_location").to_string()
+        );
     }
 }

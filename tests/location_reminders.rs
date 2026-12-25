@@ -638,3 +638,84 @@ fn plain_location_tag_alone_creates_no_reminder() {
     );
     assert_eq!(fired.len(), 1);
 }
+
+#[test]
+fn metadata_only_location_alias_stays_visible_in_sidebar() {
+    // With hide_aliases_in_sidebar on (the default), a location alias that
+    // only carries metadata (geo:, rem:, ...) is not a shorthand: it must
+    // stay visible, otherwise setting coordinates on a location would make
+    // it vanish from the sidebar. Aliases that expand into other tags or
+    // locations keep the existing hide behavior.
+    use cfait::config::{PausedSortBehavior, SortPreset};
+    use cfait::context::TestContext;
+    use cfait::store::{FilterOptions, TaskStore};
+    use chrono::NaiveTime;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    let ctx = Arc::new(TestContext::new());
+    let mut store = TaskStore::new(ctx);
+
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    aliases.insert("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]);
+    aliases.insert("@@aldi".to_string(), vec!["#groceries".to_string()]);
+
+    let mut t1 = Task::new("Water the tomatoes @@home", &aliases, None);
+    t1.uid = "t1".to_string();
+    t1.calendar_href = "cal1".to_string();
+    let mut t2 = Task::new("Buy milk @@aldi", &aliases, None);
+    t2.uid = "t2".to_string();
+    t2.calendar_href = "cal1".to_string();
+    store.add_task(t1);
+    store.add_task(t2);
+
+    let filter_res = store.filter(FilterOptions {
+        active_cal_href: None,
+        hidden_calendars: &HashSet::new(),
+        calendars: &[],
+        selected_categories: &HashSet::new(),
+        selected_locations: &HashSet::new(),
+        match_all_categories: false,
+        search_term: "",
+        hide_completed_global: false,
+        hide_fully_completed_tags: false,
+        hide_aliases_in_sidebar: true,
+        cutoff_date: None,
+        min_duration: None,
+        max_duration: None,
+        include_unset_duration: true,
+        urgent_days: 1,
+        urgent_prio: 1,
+        default_priority: 5,
+        start_grace_period_days: 1,
+        sort_standard_by_priority: false,
+        sort_preset: SortPreset::default(),
+        expanded_done_groups: &HashSet::new(),
+        expanded_tags: &HashSet::new(),
+        expanded_locations: &HashSet::new(),
+        max_done_roots: usize::MAX,
+        max_done_subtasks: usize::MAX,
+        tag_aliases: &aliases,
+        search_collapsed_tasks: &HashSet::new(),
+        focused_task_uid: None,
+        paused_sort_behavior: PausedSortBehavior::default(),
+        sort_tiebreak_recent: false,
+        default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+    });
+
+    let loc_keys: Vec<&str> = filter_res
+        .locations
+        .iter()
+        .map(|l| l.full_key.as_str())
+        .collect();
+    assert!(
+        loc_keys.contains(&"home"),
+        "geo-only alias must stay visible, got {:?}",
+        loc_keys
+    );
+    assert!(
+        !loc_keys.contains(&"aldi"),
+        "alias expanding into a tag must still be hidden, got {:?}",
+        loc_keys
+    );
+}

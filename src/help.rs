@@ -621,6 +621,13 @@ pub fn get_shortcuts_help(is_gui: bool) -> Vec<HelpSection> {
             desc: rust_i18n::t!("help_shortcut_maximize_editor").to_string(),
             example: "".to_string(),
         });
+    } else {
+        // TUI only: the GUI sets coordinates from the Locations sidebar button.
+        edit_items.push(HelpItem {
+            keys: "G".to_string(),
+            desc: rust_i18n::t!("help_shortcut_location_coords").to_string(),
+            example: "".to_string(),
+        });
     }
 
     edit_items.extend([

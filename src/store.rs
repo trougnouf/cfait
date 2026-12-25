@@ -5131,10 +5131,16 @@ impl TaskStore {
                     key.clone()
                 };
 
-                // Hide leaf aliases if requested
+                // Hide leaf aliases if requested — but only aliases that actually expand
+                // into other tags/locations. Metadata-only aliases (e.g. coordinate
+                // carriers like `@@home := geo:...`) stay visible: hiding them would
+                // make the entry vanish with nothing to see instead.
                 if options.hide_aliases_in_sidebar
-                    && options.tag_aliases.contains_key(&alias_key_to_check)
                     && !has_children
+                    && options
+                        .tag_aliases
+                        .get(&alias_key_to_check)
+                        .is_some_and(|vals| crate::model::alias_expands_to_targets(vals))
                 {
                     continue;
                 }

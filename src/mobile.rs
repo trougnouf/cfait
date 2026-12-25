@@ -2532,6 +2532,22 @@ impl CfaitMobile {
             })
     }
 
+    /// Sets (or clears, when `coords` is null) the coordinates of a named
+    /// location. Stored as a `geo:lat,lon` value in the location's alias
+    /// (`@@name`), so it syncs with the other settings; other alias values
+    /// are preserved.
+    pub fn set_location_coords(
+        &self,
+        name: String,
+        coords: Option<MobileLatLon>,
+    ) -> Result<(), MobileError> {
+        let mut c = Config::load(self.ctx.as_ref()).unwrap_or_default();
+        let parsed = coords.map(|c| (c.lat, c.lon));
+        crate::model::parser::set_location_coords(&mut c.tag_aliases, &name, parsed)
+            .map_err(MobileError::from)?;
+        c.save(self.ctx.as_ref()).map_err(MobileError::from)
+    }
+
     /// Splits an alias value list on commas, protecting the comma inside
     /// `geo:lat,lon` (and quotes). Used by the Android alias editor.
     pub fn parse_alias_values(&self, input: String) -> Vec<String> {

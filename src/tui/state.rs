@@ -74,6 +74,9 @@ pub enum InputMode {
     ManagingSessions,
     EditingSession(String, usize),
     JumpingToDate,
+    /// Editing the GPS coordinates of a named location; carries the
+    /// location's full key (e.g. "home" or "home:garden").
+    EditingLocationCoords(String),
     ActionMenu,
     ConfirmDeleteAll,
     Help(crate::help::HelpTab),
@@ -150,6 +153,9 @@ pub struct AppState {
     pub input_buffer: String,
     pub active_search_query: String, // Holds the committed search term
     pub cursor_position: usize,
+    /// Set when the location-coordinates prompt rejected the input; the
+    /// footer input title then shows the error in red until the user types.
+    pub location_coords_error: bool,
     pub focused_task_uid: Option<String>,
     pub edit_scroll_offset: u16,
     pub edit_scroll_x: u16,
@@ -308,6 +314,7 @@ impl AppState {
 
             input_buffer: String::new(),
             active_search_query: String::new(),
+            location_coords_error: false,
             cursor_position: 0,
             focused_task_uid: None,
             edit_scroll_offset: 0,
