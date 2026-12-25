@@ -1372,6 +1372,20 @@ impl Config {
         Self::load(ctx).map(|c| c.tag_aliases).unwrap_or_default()
     }
 
+    /// Cheap accessor for the device's `current_location` pointer, cloning
+    /// only that small field from the cache. Falls back to a full `load`.
+    pub fn current_location(ctx: &dyn AppContext) -> Option<String> {
+        if let Ok(path) = ctx.get_config_file_path() {
+            let guard = CONFIG_CACHE.read().unwrap();
+            if let Some((cached_path, config)) = guard.as_ref()
+                && cached_path == &path
+            {
+                return config.current_location.clone();
+            }
+        }
+        Self::load(ctx).ok().and_then(|c| c.current_location)
+    }
+
     /// Parse the configured `default_reminder_time` ("HH:MM"), falling back to
     /// 08:00 if the stored string is malformed.
     pub fn parsed_default_reminder_time(&self) -> chrono::NaiveTime {

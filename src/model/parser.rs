@@ -126,6 +126,8 @@ pub struct ParserLexicon {
     pub search_has_time: Vec<String>,
     pub search_has_subtasks: Vec<String>,
     pub search_has_parent: Vec<String>,
+    /// Prefixes that introduce the nearby filter (`near:`, `near:2km`).
+    pub search_near_prefix: Vec<String>,
     pub parser_collection: Vec<String>,
 }
 
@@ -472,6 +474,7 @@ impl ParserLexicon {
             search_has_time: get_all("search_has_time", "has:spent,has:time,has:time_spent"),
             search_has_subtasks: get_all("search_has_subtasks", "has:subtasks,has:children"),
             search_has_parent: get_all("search_has_parent", "has:parent,has:parents"),
+            search_near_prefix: get_all("search_near_prefix", "near:"),
             parser_collection: get_all("parser_collection", "col:"),
         }
     }

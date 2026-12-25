@@ -719,3 +719,108 @@ fn metadata_only_location_alias_stays_visible_in_sidebar() {
         loc_keys
     );
 }
+
+#[test]
+fn near_filter_resolves_device_position_from_config() {
+    // End-to-end: the per-device current_location pointer in config drives
+    // the `near:` search filter through store.filter.
+    use cfait::config::{Config, PausedSortBehavior, SortPreset};
+    use cfait::context::TestContext;
+    use cfait::store::{FilterOptions, TaskStore};
+    use chrono::NaiveTime;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    let ctx = Arc::new(TestContext::new());
+
+    // The device is currently at "home" (alias-defined coordinates).
+    let cfg = Config {
+        current_location: Some("home".to_string()),
+        ..Default::default()
+    };
+    cfg.save(ctx.as_ref()).expect("save config");
+
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    aliases.insert("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]);
+    // ~111 km away.
+    aliases.insert(
+        "@@office".to_string(),
+        vec!["geo:51.1953,4.5353".to_string()],
+    );
+
+    let mut store = TaskStore::new(ctx.clone());
+    let mut t_home = Task::new("Water the tomatoes @@home", &aliases, None);
+    t_home.uid = "t_home".to_string();
+    t_home.calendar_href = "cal1".to_string();
+    let mut t_office = Task::new("Answer email @@office", &aliases, None);
+    t_office.uid = "t_office".to_string();
+    t_office.calendar_href = "cal1".to_string();
+    let mut t_anywhere = Task::new("Read a book", &aliases, None);
+    t_anywhere.uid = "t_anywhere".to_string();
+    t_anywhere.calendar_href = "cal1".to_string();
+    store.add_task(t_home);
+    store.add_task(t_office);
+    store.add_task(t_anywhere);
+
+    let run_filter = |store: &TaskStore, term: &str| {
+        store
+            .filter(FilterOptions {
+                active_cal_href: None,
+                hidden_calendars: &HashSet::new(),
+                calendars: &[],
+                selected_categories: &HashSet::new(),
+                selected_locations: &HashSet::new(),
+                match_all_categories: false,
+                search_term: term,
+                hide_completed_global: false,
+                hide_fully_completed_tags: false,
+                hide_aliases_in_sidebar: false,
+                cutoff_date: None,
+                min_duration: None,
+                max_duration: None,
+                include_unset_duration: true,
+                urgent_days: 1,
+                urgent_prio: 1,
+                default_priority: 5,
+                start_grace_period_days: 1,
+                sort_standard_by_priority: false,
+                sort_preset: SortPreset::default(),
+                expanded_done_groups: &HashSet::new(),
+                expanded_tags: &HashSet::new(),
+                expanded_locations: &HashSet::new(),
+                max_done_roots: usize::MAX,
+                max_done_subtasks: usize::MAX,
+                tag_aliases: &aliases,
+                search_collapsed_tasks: &HashSet::new(),
+                focused_task_uid: None,
+                paused_sort_behavior: PausedSortBehavior::default(),
+                sort_tiebreak_recent: false,
+                default_reminder_time: NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
+            })
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                cfait::store::TaskListItem::Task(t) => Some(t.uid.clone()),
+                _ => None,
+            })
+            .collect::<Vec<String>>()
+    };
+
+    // Close (home) and undefined (no location) match; far (office) does not.
+    let mut uids = run_filter(&store, "near:5km");
+    uids.sort();
+    assert_eq!(uids, vec!["t_anywhere", "t_home"]);
+
+    // A wider radius reaches the office too.
+    let mut uids = run_filter(&store, "near:200km");
+    uids.sort();
+    assert_eq!(uids, vec!["t_anywhere", "t_home", "t_office"]);
+
+    // Without a device position the filter is a no-op: everything matches.
+    let mut cfg = Config::load(ctx.as_ref()).expect("load");
+    cfg.current_location = None;
+    cfg.save(ctx.as_ref()).expect("save");
+    let mut uids = run_filter(&store, "near:5km");
+    uids.sort();
+    assert_eq!(uids, vec!["t_anywhere", "t_home", "t_office"]);
+}

@@ -4690,7 +4690,17 @@ impl TaskStore {
         }
 
         // Parse the search query once; run_pipeline is invoked up to 3 times below.
-        let query = crate::model::matcher::Query::new(options.search_term, lex, options.calendars);
+        // The `near:` filter resolves the device position from the per-device
+        // config pointer and location coordinates from the aliases.
+        let geo = crate::model::matcher::GeoContext {
+            position: crate::model::resolve_current_position(
+                crate::config::Config::current_location(self.ctx.as_ref()).as_deref(),
+                options.tag_aliases,
+            ),
+            coords: crate::model::parser::location_coords_from_aliases(options.tag_aliases),
+        };
+        let query = crate::model::matcher::Query::new(options.search_term, lex, options.calendars)
+            .with_geo(geo);
 
         // A negation in the search term must be able to exclude descendants of a
         // matching node (issue #100): subtree expansion is then restricted to

@@ -47,6 +47,10 @@ struct CompiledTerm {
     status: Option<StatusFilter>,
     /// Presence filter (`has:url`, `has:desc`, ...).
     presence: Option<PresenceFilter>,
+    /// Nearby filter (`near:`, `near:500m`, `near:2km`); the inner `None`
+    /// means the radius failed to parse and the term falls through to text
+    /// search, like the other typed filters.
+    near: Option<Option<u32>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +121,16 @@ pub struct Query {
     /// this to decide whether subtree expansion must respect per-task matches
     /// (so a negation can actually exclude descendants of a matching node).
     has_negation: bool,
+    /// Device position and location coordinates for the `near:` filter.
+    geo: GeoContext,
+}
+
+/// Geospatial context for the `near:` search filter: the device's current
+/// position and the location-name -> coordinates map (from location aliases).
+#[derive(Debug, Clone, Default)]
+pub struct GeoContext {
+    pub position: Option<(f64, f64)>,
+    pub coords: std::collections::HashMap<String, (f64, f64)>,
 }
 
 /// Build a regex fragment for one search-term character that also matches
@@ -161,6 +175,10 @@ pub fn extract_highlight_terms(query: &str) -> Vec<String> {
         if let Token::Text(s) = t {
             let lower = s.to_lowercase();
             if lower.starts_with("is:")
+                || lex_guard
+                    .search_near_prefix
+                    .iter()
+                    .any(|p| !p.is_empty() && lower.starts_with(p.as_str()))
                 || lex_guard.search_is_done.contains(&lower)
                 || lex_guard.search_is_active.contains(&lower)
                 || lex_guard.search_is_started.contains(&lower)
@@ -229,11 +247,18 @@ impl Query {
             expr: compile_expr(raw, lex),
             col_names,
             has_negation,
+            geo: GeoContext::default(),
         }
     }
 
+    /// Attaches the geospatial context used by the `near:` filter.
+    pub fn with_geo(mut self, geo: GeoContext) -> Self {
+        self.geo = geo;
+        self
+    }
+
     pub fn matches(&self, task: &Task, store: &crate::store::TaskStore) -> bool {
-        self.expr.matches(task, store, &self.col_names)
+        self.expr.matches(task, store, &self.col_names, &self.geo)
     }
 
     /// Whether the query contains a `-` (NOT) operator anywhere in its tree.
@@ -257,16 +282,17 @@ impl SearchExpr {
         task: &Task,
         store: &crate::store::TaskStore,
         col_names: &std::collections::HashMap<String, String>,
+        geo: &GeoContext,
     ) -> bool {
         match self {
-            SearchExpr::Term(t) => t.match_task(task, store, col_names),
+            SearchExpr::Term(t) => t.match_task(task, store, col_names, geo),
             SearchExpr::And(a, b) => {
-                a.matches(task, store, col_names) && b.matches(task, store, col_names)
+                a.matches(task, store, col_names, geo) && b.matches(task, store, col_names, geo)
             }
             SearchExpr::Or(a, b) => {
-                a.matches(task, store, col_names) || b.matches(task, store, col_names)
+                a.matches(task, store, col_names, geo) || b.matches(task, store, col_names, geo)
             }
-            SearchExpr::Not(a) => !a.matches(task, store, col_names),
+            SearchExpr::Not(a) => !a.matches(task, store, col_names, geo),
         }
     }
 }
@@ -687,6 +713,20 @@ fn compile_term(part: &str, lex: &crate::model::parser::ParserLexicon) -> Compil
         None
     };
 
+    // --- Nearby Filter (near:, near:500m, near:2km) ---
+    // Bare prefix uses the default radius; an unparseable radius falls
+    // through to text search like the other typed filters. The prefix is
+    // localized through the lexicon like the other search operators.
+    let near = lex.search_near_prefix.iter().find_map(|p| {
+        lower.strip_prefix(p.as_str()).map(|content| {
+            if content.is_empty() {
+                Some(DEFAULT_NEAR_RADIUS_M)
+            } else {
+                parse_distance_m(content)
+            }
+        })
+    });
+
     CompiledTerm {
         lower,
         loc_query,
@@ -698,7 +738,28 @@ fn compile_term(part: &str, lex: &crate::model::parser::ParserLexicon) -> Compil
         col_query,
         status,
         presence,
+        near,
     }
+}
+
+/// Default radius for a bare `near:` filter (5 km): "isn't too far".
+const DEFAULT_NEAR_RADIUS_M: u32 = 5000;
+
+/// Parses a distance as meters: `500`, `500m`, `2km`, `1.5km`.
+fn parse_distance_m(s: &str) -> Option<u32> {
+    let s = s.trim();
+    let (num, multiplier) = if let Some(stripped) = s.strip_suffix("km") {
+        (stripped, 1000.0)
+    } else if let Some(stripped) = s.strip_suffix('m') {
+        (stripped, 1.0)
+    } else {
+        (s, 1.0)
+    };
+    let value: f64 = num.trim().parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Some((value * multiplier).round() as u32)
 }
 
 fn compile_expr(raw: RawExpr, lex: &crate::model::parser::ParserLexicon) -> SearchExpr {
@@ -723,6 +784,7 @@ impl CompiledTerm {
         task: &Task,
         store: &crate::store::TaskStore,
         col_names: &std::collections::HashMap<String, String>,
+        geo: &GeoContext,
     ) -> bool {
         if self.lower.is_empty() {
             return true;
@@ -738,6 +800,33 @@ impl CompiledTerm {
             };
             return task.any_ancestor_matches(store, is_match);
         }
+
+        // --- Nearby Filter (near:) ---
+        // "Close or undefined": a task matches when any of its locations is
+        // within the radius of the device position, or when none of its
+        // locations has resolvable coordinates (distance unknown). When the
+        // device position itself is unknown the filter is a no-op — every
+        // distance is undefined.
+        if let Some(radius) = &self.near
+            && let Some(radius_m) = radius
+        {
+            let Some((plat, plon)) = geo.position else {
+                return true;
+            };
+            let mut any_resolvable = false;
+            for loc in task.locations.iter().chain(task.transient_desc_locs.iter()) {
+                let coords = crate::model::parser::parse_geo_coords(loc)
+                    .or_else(|| geo.coords.get(loc.as_str()).copied());
+                if let Some((lat, lon)) = coords {
+                    any_resolvable = true;
+                    if crate::alarm_index::haversine_m(plat, plon, lat, lon) <= *radius_m as f64 {
+                        return true;
+                    }
+                }
+            }
+            return !any_resolvable;
+        }
+        // Unparseable radius: fall through to text match
 
         // --- Duration Filter (~30m, ~<1h, ~>2h) ---
         if let Some((op, target)) = &self.duration
@@ -1357,5 +1446,106 @@ mod tests {
         let re = regex::Regex::new(&format!("(?i)({})", terms.join("|"))).unwrap();
         assert!(re.is_match("Melodie"));
         assert!(re.is_match("MÉLODIE"));
+    }
+}
+
+#[cfg(test)]
+mod near_filter_tests {
+    use super::{GeoContext, Query};
+    use crate::model::item::Task;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    const HOME: (f64, f64) = (50.1953, 4.5353);
+    // ~111 km north of home.
+    const FAR: (f64, f64) = (51.1953, 4.5353);
+
+    fn store() -> crate::store::TaskStore {
+        crate::store::TaskStore::new(Arc::new(crate::context::TestContext::new()))
+    }
+
+    fn query(q: &str, position: Option<(f64, f64)>) -> Query {
+        let coords = HashMap::from([("home".to_string(), HOME), ("office".to_string(), FAR)]);
+        let lex_guard = crate::model::parser::LEXICON.read().unwrap();
+        Query::new(q, &lex_guard, &[]).with_geo(GeoContext { position, coords })
+    }
+
+    fn task_at(loc: Option<&str>) -> Task {
+        let aliases = HashMap::new();
+        let mut t = Task::new("Water the tomatoes", &aliases, None);
+        if let Some(l) = loc {
+            t.locations.push(l.to_string());
+        }
+        t
+    }
+
+    #[test]
+    fn close_location_matches() {
+        let store = store();
+        let t = task_at(Some("home"));
+        assert!(query("near:", Some(HOME)).matches(&t, &store));
+        assert!(query("near:500m", Some(HOME)).matches(&t, &store));
+        assert!(query("near:2km", Some(HOME)).matches(&t, &store));
+    }
+
+    #[test]
+    fn far_location_respects_radius() {
+        let store = store();
+        let t = task_at(Some("office"));
+        assert!(!query("near:", Some(HOME)).matches(&t, &store));
+        assert!(!query("near:2km", Some(HOME)).matches(&t, &store));
+        assert!(query("near:200km", Some(HOME)).matches(&t, &store));
+        // Bare number is meters.
+        assert!(!query("near:5000", Some(HOME)).matches(&t, &store));
+        assert!(query("near:200000", Some(HOME)).matches(&t, &store));
+    }
+
+    #[test]
+    fn undefined_location_matches() {
+        let store = store();
+        // A place without coordinates: distance unknown -> matches.
+        let t = task_at(Some("uncle bob's barn"));
+        assert!(query("near:500m", Some(HOME)).matches(&t, &store));
+        // No location at all: also undefined -> matches.
+        let t = task_at(None);
+        assert!(query("near:500m", Some(HOME)).matches(&t, &store));
+    }
+
+    #[test]
+    fn inline_geo_location_resolves_without_alias() {
+        let store = store();
+        let t = task_at(Some("geo:50.1953,4.5353"));
+        assert!(query("near:500m", Some(HOME)).matches(&t, &store));
+    }
+
+    #[test]
+    fn unknown_device_position_is_noop() {
+        let store = store();
+        // Everything is "undefined" when the device position is unknown.
+        assert!(query("near:500m", None).matches(&task_at(Some("office")), &store));
+        assert!(query("near:", None).matches(&task_at(None), &store));
+    }
+
+    #[test]
+    fn unparseable_radius_falls_through_to_text() {
+        let store = store();
+        let t = task_at(Some("home"));
+        // "near:abc" is not a distance: falls through to a text search for
+        // the literal term, which matches nothing here.
+        assert!(!query("near:abc", Some(HOME)).matches(&t, &store));
+    }
+
+    #[test]
+    fn combines_with_other_terms() {
+        let store = store();
+        let close = task_at(Some("home"));
+        let far = task_at(Some("office"));
+        // Implicit AND with a text term.
+        assert!(query("tomatoes near:500m", Some(HOME)).matches(&close, &store));
+        assert!(!query("tomatoes near:500m", Some(HOME)).matches(&far, &store));
+        assert!(!query("pruning near:500m", Some(HOME)).matches(&close, &store));
+        // Negation.
+        assert!(!query("-near:500m", Some(HOME)).matches(&close, &store));
+        assert!(query("-near:500m", Some(HOME)).matches(&far, &store));
     }
 }

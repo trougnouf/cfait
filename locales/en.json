@@ -1163,6 +1163,7 @@
     "search_has_time": "has:spent,has:time,has:time_spent",
     "search_has_subtasks": "has:subtasks,has:children",
     "search_has_parent": "has:parent,has:parents",
+    "search_near_prefix": "near:",
     "blur_when_unfocused": "Hide content when window is unfocused (Privacy mode)",
     "privacy_mode": "Privacy mode",
     "widget_action_failed": "The widget action failed",

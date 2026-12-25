@@ -913,6 +913,7 @@
     "search_has_time": "a:passé,a:temps,has:spent,has:time,has:time_spent",
     "search_has_subtasks": "a:sous-tâches,a:enfants,has:subtasks,has:children",
     "search_has_parent": "a:parent,a:parents,has:parent,has:parents",
+    "search_near_prefix": "près:,near:",
     "search_placeholder": "Rechercher…",
     "search_results": {
         "zero": "Aucun résultat pour « %{term} »",
