@@ -461,6 +461,10 @@ const ALARM_HISTORY_FILE: &str = "alarm_history.json";
 /// so an alarm cannot re-fire inside its grace window after its record expired.
 const ALARM_HISTORY_RETENTION_SECS: i64 = 86400;
 
+/// How often the desktop alarm actor re-evaluates location reminders
+/// against the device position (seconds).
+const LOCATION_EVAL_INTERVAL_SECS: i64 = 60;
+
 /// Loads the persisted alarm fire history so alarms do not re-fire after a
 /// restart. Entries outside the retention window are dropped. This warms the
 /// actor's in-memory fast path; the file remains the authoritative,
@@ -553,6 +557,52 @@ fn select_fires(entries: &[(String, i64)], last_fire_ts: &HashMap<String, i64>) 
         .collect()
 }
 
+/// Shows an OS notification for a fired alarm (desktop only; Android
+/// notifies through its own workers). On Linux the notification's default
+/// action focuses the task in the UI.
+#[cfg(not(target_os = "android"))]
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(unused_variables))]
+fn send_os_notification(
+    summary: String,
+    body: String,
+    task_uid: String,
+    ui_sender: &Option<mpsc::Sender<AlarmMessage>>,
+) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let ui_tx_clone = ui_sender.clone();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let task_uid_clone = task_uid.clone();
+
+    std::thread::spawn(move || {
+        let mut n = Notification::new();
+        n.summary(&summary)
+            .body(&body)
+            .appname("Cfait")
+            .action("default", "Open");
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        match n.show() {
+            Ok(handle) => {
+                handle.wait_for_action(move |action| {
+                    if action == "default"
+                        && let Some(tx) = &ui_tx_clone
+                    {
+                        let _ = tx.try_send(AlarmMessage::FocusTask(task_uid_clone.clone()));
+                    }
+                });
+            }
+            Err(e) => log::error!("Failed to show system notification: {}", e),
+        }
+
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            if let Err(e) = n.show() {
+                log::error!("Failed to show system notification: {}", e);
+            }
+        }
+    });
+}
+
 /// Spawns the background alarm manager.
 /// returns: Sender to update the task list or change state.
 pub fn spawn_alarm_actor(
@@ -583,6 +633,9 @@ pub fn spawn_alarm_actor(
             let mut next_wake_ts: Option<i64> = None;
             let mut active_alarm_keys = HashSet::new();
             let mut ready_to_fire = Vec::new();
+            // Set when location reminders exist, so the actor wakes
+            // periodically to evaluate them against the device position.
+            let mut has_location_alarms = false;
 
             // Only check for alarms if enabled
             if alarms_enabled {
@@ -680,8 +733,9 @@ pub fn spawn_alarm_actor(
                                 };
                                 anchor + chrono::Duration::minutes(mins as i64)
                             }
-                            // Location reminders are evaluated against the device
-                            // position (mobile), not by the desktop alarm actor.
+                            // Location reminders have no wall-clock trigger;
+                            // they are evaluated separately below against the
+                            // device position.
                             AlarmTrigger::Location { .. } => continue,
                         };
 
@@ -710,6 +764,89 @@ pub fn spawn_alarm_actor(
                 }
 
                 fired_history.retain(|k, _| active_alarm_keys.contains(k));
+
+                // Location reminders: evaluate against the device position
+                // (the current-location pointer, SPECS 2.6). The config is
+                // reloaded each pass (cached) so pointer changes take effect
+                // without restarting the actor.
+                let location_cfg = Config::load(&ctx).unwrap_or_default();
+                let entries = crate::alarm_index::location_entries_from_slice(
+                    &tasks,
+                    &location_cfg.disabled_calendars,
+                );
+                has_location_alarms = !entries.is_empty();
+                if has_location_alarms {
+                    let position = crate::model::resolve_current_position(
+                        location_cfg.current_location.as_deref(),
+                        &location_cfg.tag_aliases,
+                    );
+                    if let Some((lat, lon)) = position {
+                        let coords = crate::model::parser::location_coords_from_aliases(
+                            &location_cfg.tag_aliases,
+                        );
+                        let eval = crate::alarm_index::LocationEval {
+                            coords: &coords,
+                            default_radius_m: location_cfg.default_location_radius_m,
+                            now,
+                        };
+                        let mut state = crate::alarm_index::load_location_state(&ctx);
+                        let before = state.clone();
+                        let fired = crate::alarm_index::evaluate_location_alarms(
+                            &entries, &eval, lat, lon, &mut state,
+                        );
+                        if state != before {
+                            crate::alarm_index::save_location_state(&ctx, &state);
+                        }
+                        if !fired.is_empty() {
+                            // Cross-process claim, like time-based alarms:
+                            // exactly one cfait process notifies per transition.
+                            let keys: Vec<String> = fired
+                                .iter()
+                                .map(|e| format!("{}:{}", e.task_uid, e.alarm_uid))
+                                .collect();
+                            let claimed = claim_alarm_keys(&ctx, &keys);
+                            for entry in fired {
+                                let key = format!("{}:{}", entry.task_uid, entry.alarm_uid);
+                                if !claimed.contains(&key) {
+                                    continue;
+                                }
+                                if let Some(ui_tx) = &ui_sender {
+                                    let _ = ui_tx
+                                        .send(AlarmMessage::Fire(
+                                            entry.task_uid.clone(),
+                                            entry.alarm_uid.clone(),
+                                        ))
+                                        .await;
+                                }
+                                #[cfg(not(target_os = "android"))]
+                                {
+                                    // Inline `geo:lat,lon` pseudo-locations
+                                    // display as bare coordinates (mobile parity).
+                                    let locs = entry
+                                        .locations
+                                        .iter()
+                                        .map(|l| l.strip_prefix("geo:").unwrap_or(l))
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    let body = if entry.event == "leave" {
+                                        rust_i18n::t!("alarm_leaving_location", location = locs)
+                                            .to_string()
+                                    } else {
+                                        rust_i18n::t!("alarm_at_location", location = locs)
+                                            .to_string()
+                                    };
+                                    send_os_notification(
+                                        entry.task_title.clone(),
+                                        body,
+                                        entry.task_uid.clone(),
+                                        &ui_sender,
+                                    );
+                                }
+                            }
+                            continue; // Re-evaluate after firing
+                        }
+                    }
+                }
             }
 
             if !ready_to_fire.is_empty() {
@@ -792,54 +929,33 @@ pub fn spawn_alarm_actor(
                     }
 
                     #[cfg(not(target_os = "android"))]
-                    let summary = task.summary.clone();
-                    #[cfg(not(target_os = "android"))]
-                    let body = alarm
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| rust_i18n::t!("reminder").to_string());
-
-                    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
-                    let ui_tx_clone = ui_sender.clone();
-                    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
-                    let task_uid_clone = task.uid.clone();
-
-                    #[cfg(not(target_os = "android"))]
-                    std::thread::spawn(move || {
-                        let mut n = Notification::new();
-                        n.summary(&summary)
-                            .body(&body)
-                            .appname("Cfait")
-                            .action("default", "Open");
-
-                        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
-                        match n.show() {
-                            Ok(handle) => {
-                                handle.wait_for_action(move |action| {
-                                    if action == "default"
-                                        && let Some(tx) = &ui_tx_clone
-                                    {
-                                        let _ = tx.try_send(AlarmMessage::FocusTask(
-                                            task_uid_clone.clone(),
-                                        ));
-                                    }
-                                });
-                            }
-                            Err(e) => log::error!("Failed to show system notification: {}", e),
-                        }
-
-                        #[cfg(any(target_os = "windows", target_os = "macos"))]
-                        {
-                            if let Err(e) = n.show() {
-                                log::error!("Failed to show system notification: {}", e);
-                            }
-                        }
-                    });
+                    send_os_notification(
+                        task.summary.clone(),
+                        alarm
+                            .description
+                            .clone()
+                            .unwrap_or_else(|| rust_i18n::t!("reminder").to_string()),
+                        task.uid.clone(),
+                        &ui_sender,
+                    );
                 }
                 // claim_alarm_keys already persisted the history under the
                 // file lock; rewriting the in-memory map here could drop
                 // entries another process claimed since our startup load.
                 continue; // Re-evaluate after firing to get next_wake_ts correct
+            }
+
+            // Location reminders need periodic re-evaluation (the device
+            // position can change at any time), so cap the sleep at the
+            // evaluation interval when any exist. A capped wake is not a
+            // time-alarm wake: it must not trigger the pre-fire sync.
+            let mut wake_is_time_alarm = next_wake_ts.is_some();
+            if alarms_enabled && has_location_alarms {
+                let periodic = now.timestamp() + LOCATION_EVAL_INTERVAL_SECS;
+                if next_wake_ts.is_none_or(|t| t > periodic) {
+                    next_wake_ts = Some(periodic);
+                    wake_is_time_alarm = false;
+                }
             }
 
             if let Some(target_ts) = next_wake_ts {
@@ -857,14 +973,22 @@ pub fn spawn_alarm_actor(
                     let seconds_until = target_ts - now.timestamp();
 
                     if seconds_until > 15 {
-                        let sync_ts = target_ts - 15;
+                        // Only real time-alarm wakes pre-sync; periodic
+                        // location-evaluation wakes sleep out the full interval.
+                        let sync_ts = if wake_is_time_alarm {
+                            target_ts - 15
+                        } else {
+                            target_ts
+                        };
                         let duration =
                             Duration::from_secs((sync_ts - now.timestamp()).max(0) as u64);
                         let deadline = Instant::now() + duration;
 
                         tokio::select! {
                             _ = sleep_until(deadline) => {
-                                if last_sync_request.elapsed() > Duration::from_secs(15) {
+                                if wake_is_time_alarm
+                                    && last_sync_request.elapsed() > Duration::from_secs(15)
+                                {
                                     if let Some(ui_tx) = &ui_sender {
                                         let _ = ui_tx.send(AlarmMessage::TriggerSync).await;
                                     }

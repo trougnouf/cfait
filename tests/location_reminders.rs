@@ -824,3 +824,112 @@ fn near_filter_resolves_device_position_from_config() {
     uids.sort();
     assert_eq!(uids, vec!["t_anywhere", "t_home", "t_office"]);
 }
+
+#[test]
+fn location_entries_from_slice_filters_like_rebuild() {
+    // The desktop alarm actor holds tasks as a flat slice; the entry builder
+    // must apply the same filtering as AlarmIndex::rebuild_from_tasks.
+    use cfait::alarm_index::location_entries_from_slice;
+    use cfait::model::item::{AlarmTrigger, LocationEvent};
+
+    let aliases: HashMap<String, Vec<String>> = HashMap::new();
+    let loc_alarm = |uid: &str, event: LocationEvent, radius: Option<u32>, ack: bool| {
+        cfait::model::item::Alarm {
+            uid: uid.to_string(),
+            action: "DISPLAY".to_string(),
+            trigger: AlarmTrigger::Location {
+                locations: vec!["home".to_string()],
+                radius_m: radius,
+                event,
+            },
+            description: None,
+            acknowledged: if ack { Some(chrono::Utc::now()) } else { None },
+            related_to_uid: None,
+            relation_type: None,
+        }
+    };
+    let time_alarm = |uid: &str| cfait::model::item::Alarm {
+        uid: uid.to_string(),
+        action: "DISPLAY".to_string(),
+        trigger: AlarmTrigger::Relative(10),
+        description: None,
+        acknowledged: None,
+        related_to_uid: None,
+        relation_type: None,
+    };
+
+    let make = |uid: &str,
+                href: &str,
+                status: cfait::model::TaskStatus,
+                alarms: Vec<cfait::model::item::Alarm>| {
+        let mut t = Task::new(uid, &aliases, None);
+        t.uid = uid.to_string();
+        t.calendar_href = href.to_string();
+        t.status = status;
+        t.alarms = alarms;
+        t
+    };
+
+    let tasks = vec![
+        make(
+            "active",
+            "cal1",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![loc_alarm("a1", LocationEvent::Enter, None, false)],
+        ),
+        make(
+            "leave_radius",
+            "cal1",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![loc_alarm("a2", LocationEvent::Leave, Some(500), false)],
+        ),
+        make(
+            "done",
+            "cal1",
+            cfait::model::TaskStatus::Completed,
+            vec![loc_alarm("a3", LocationEvent::Enter, None, false)],
+        ),
+        make(
+            "inprocess",
+            "cal1",
+            cfait::model::TaskStatus::InProcess,
+            vec![loc_alarm("a4", LocationEvent::Enter, None, false)],
+        ),
+        make(
+            "system",
+            "local://trash",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![loc_alarm("a5", LocationEvent::Enter, None, false)],
+        ),
+        make(
+            "disabled",
+            "cal_off",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![loc_alarm("a6", LocationEvent::Enter, None, false)],
+        ),
+        make(
+            "acked",
+            "cal1",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![loc_alarm("a7", LocationEvent::Enter, None, true)],
+        ),
+        make(
+            "timeonly",
+            "cal1",
+            cfait::model::TaskStatus::NeedsAction,
+            vec![time_alarm("a8")],
+        ),
+    ];
+
+    let entries = location_entries_from_slice(&tasks, &["cal_off".to_string()]);
+    let mut uids: Vec<&str> = entries.iter().map(|e| e.alarm_uid.as_str()).collect();
+    uids.sort();
+    assert_eq!(uids, vec!["a1", "a2"], "got {:?}", uids);
+
+    let leave = entries.iter().find(|e| e.alarm_uid == "a2").unwrap();
+    assert_eq!(leave.event, "leave");
+    assert_eq!(leave.radius_m, Some(500));
+    assert_eq!(leave.task_uid, "leave_radius");
+    assert_eq!(leave.calendar_href, "cal1");
+    assert_eq!(leave.locations, vec!["home".to_string()]);
+}

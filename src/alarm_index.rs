@@ -58,6 +58,68 @@ pub struct LocationAlarmEntry {
     pub description: Option<String>,
 }
 
+/// Builds the location alarm entry for one alarm of a task, or None when the
+/// alarm is not an unacknowledged location reminder. Shared by
+/// `rebuild_from_tasks` and `location_entries_from_slice`.
+fn location_entry_for_alarm(
+    task: &Task,
+    calendar_href: &str,
+    alarm: &crate::model::item::Alarm,
+) -> Option<LocationAlarmEntry> {
+    if alarm.acknowledged.is_some() {
+        return None;
+    }
+    let AlarmTrigger::Location {
+        locations,
+        radius_m,
+        event,
+    } = &alarm.trigger
+    else {
+        return None;
+    };
+    Some(LocationAlarmEntry {
+        alarm_uid: alarm.uid.clone(),
+        task_uid: task.uid.clone(),
+        task_title: task.summary.clone(),
+        calendar_href: calendar_href.to_string(),
+        locations: locations.clone(),
+        radius_m: *radius_m,
+        event: match event {
+            crate::model::item::LocationEvent::Enter => "enter".to_string(),
+            crate::model::item::LocationEvent::Leave => "leave".to_string(),
+        },
+        description: alarm.description.clone(),
+    })
+}
+
+/// Location alarm entries from a flat task slice (the desktop alarm actor
+/// holds tasks ungrouped). Mirrors the filtering of `rebuild_from_tasks`:
+/// skips done/in-progress tasks, system and disabled calendars, and
+/// acknowledged alarms.
+pub fn location_entries_from_slice(
+    tasks: &[Task],
+    disabled_calendars: &[String],
+) -> Vec<LocationAlarmEntry> {
+    let mut out = Vec::new();
+    for task in tasks {
+        if task.status.is_done() || task.status == crate::model::TaskStatus::InProcess {
+            continue;
+        }
+        if crate::storage::is_system_calendar(&task.calendar_href) {
+            continue;
+        }
+        if disabled_calendars.iter().any(|h| h == &task.calendar_href) {
+            continue;
+        }
+        for alarm in &task.alarms {
+            if let Some(entry) = location_entry_for_alarm(task, &task.calendar_href, alarm) {
+                out.push(entry);
+            }
+        }
+    }
+    out
+}
+
 /// A single entry in the alarm index.
 /// Contains only the minimal information needed to fire an alarm.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,26 +266,10 @@ impl AlarmIndex {
 
                     // Location reminders have no wall-clock trigger; index them
                     // separately so they can be evaluated against the device
-                    // position (Android geofence-style polling).
-                    if let AlarmTrigger::Location {
-                        locations,
-                        radius_m,
-                        event,
-                    } = &alarm.trigger
-                    {
-                        location_alarms.push(LocationAlarmEntry {
-                            alarm_uid: alarm.uid.clone(),
-                            task_uid: task.uid.clone(),
-                            task_title: task.summary.clone(),
-                            calendar_href: calendar_href.clone(),
-                            locations: locations.clone(),
-                            radius_m: *radius_m,
-                            event: match event {
-                                crate::model::item::LocationEvent::Enter => "enter".to_string(),
-                                crate::model::item::LocationEvent::Leave => "leave".to_string(),
-                            },
-                            description: alarm.description.clone(),
-                        });
+                    // position (geofence-style polling on Android, the device
+                    // position pointer on desktop).
+                    if let Some(entry) = location_entry_for_alarm(task, calendar_href, alarm) {
+                        location_alarms.push(entry);
                         continue;
                     }
 
