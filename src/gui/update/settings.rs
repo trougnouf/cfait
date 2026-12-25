@@ -101,25 +101,36 @@ fn submit_location_coords(app: &mut GuiApp, name: &str, input: &str) -> Task<Mes
     flash_info_message(app, msg)
 }
 
-/// Applies the current-location dialog input: empty clears the pointer, raw
-/// coordinates are stored canonically as `geo:lat,lon`, a place name must
-/// match a known location, and the `here` keyword is recognized but
+/// Applies the current-location dialog input via the shared core validator:
+/// empty clears the pointer, raw coordinates are stored canonically as
+/// `geo:lat,lon`, a place name must be known AND have coordinates (so the
+/// pointer always resolves), and the `here` keyword is recognized but
 /// unresolvable without GPS. Stored on the per-device config (excluded from
-/// the settings sync payload) via the core normalizer.
+/// the settings sync payload).
 fn submit_current_location(app: &mut GuiApp, input: &str) -> Task<Message> {
-    let input = input.trim();
-    if crate::model::parser::is_here_keyword(input) {
-        app.error_msg = Some(rust_i18n::t!("could_not_determine_location").to_string());
-        return Task::none();
-    }
-    let value = crate::model::normalize_current_location(input);
-    if let Some(v) = &value
-        && !v.starts_with("geo:")
-        && !app.cached_locations.iter().any(|l| l.full_key == *v)
-    {
-        app.error_msg = Some(rust_i18n::t!("current_location_invalid").to_string());
-        return Task::none();
-    }
+    let known: Vec<String> = app
+        .cached_locations
+        .iter()
+        .map(|l| l.full_key.clone())
+        .collect();
+    let coords = crate::model::parser::location_coords_from_aliases(&app.tag_aliases);
+    let value = match crate::model::parse_current_location_input(input, &known, &coords) {
+        Ok(v) => v,
+        Err(e) => {
+            app.error_msg = Some(match e {
+                crate::model::CurrentLocationError::HereKeyword => {
+                    rust_i18n::t!("could_not_determine_location").to_string()
+                }
+                crate::model::CurrentLocationError::UnknownPlace => {
+                    rust_i18n::t!("current_location_invalid").to_string()
+                }
+                crate::model::CurrentLocationError::PlaceWithoutCoords => {
+                    rust_i18n::t!("current_location_no_coords").to_string()
+                }
+            });
+            return Task::none();
+        }
+    };
     app.core_config.current_location = value.clone();
     save_config(app);
     app.current_location_target = None;

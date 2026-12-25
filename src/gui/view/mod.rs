@@ -1317,10 +1317,15 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
         let input_trimmed = app.current_location_input.trim();
         let here_keyword = crate::model::parser::is_here_keyword(input_trimmed);
         let normalized = crate::model::normalize_current_location(input_trimmed);
-        // A place name must match a known location; raw coordinates are
-        // always acceptable. Empty input clears the pointer.
+        let coords = crate::model::parser::location_coords_from_aliases(&app.tag_aliases);
+        // Raw coordinates are always acceptable; a place name must be known
+        // AND have coordinates so the pointer always resolves. Kept
+        // allocation-free per frame; the submit handler re-validates through
+        // the shared core helper.
         let name_ok = normalized.as_ref().is_none_or(|v| {
-            v.starts_with("geo:") || app.cached_locations.iter().any(|l| l.full_key == *v)
+            v.starts_with("geo:")
+                || (app.cached_locations.iter().any(|l| l.full_key == *v)
+                    && coords.contains_key(v.as_str()))
         });
         let input_valid = !here_keyword && name_ok;
         let has_pointer = app.core_config.current_location.is_some();
@@ -1335,8 +1340,16 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
         };
         let hint = text(if here_keyword {
             rust_i18n::t!("could_not_determine_location").to_string()
-        } else if !name_ok {
-            rust_i18n::t!("current_location_invalid").to_string()
+        } else if let Some(v) = normalized.as_ref() {
+            if v.starts_with("geo:") {
+                rust_i18n::t!("current_location_hint").to_string()
+            } else if !app.cached_locations.iter().any(|l| l.full_key == *v) {
+                rust_i18n::t!("current_location_invalid").to_string()
+            } else if !coords.contains_key(v.as_str()) {
+                rust_i18n::t!("current_location_no_coords").to_string()
+            } else {
+                rust_i18n::t!("current_location_hint").to_string()
+            }
         } else {
             rust_i18n::t!("current_location_hint").to_string()
         })

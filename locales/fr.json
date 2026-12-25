@@ -706,6 +706,7 @@
     "current_location_title": "Ma position actuelle",
     "current_location_hint": "Nom d'un lieu ou lat, lon (vide pour effacer)",
     "current_location_invalid": "Saisissez un lieu connu ou des coordonnées (lat, lon)",
+    "current_location_no_coords": "Ce lieu n'a pas encore de coordonnées — définissez-les d'abord",
     "current_location_saved": "Position actuelle définie sur %{name}",
     "current_location_cleared": "Position actuelle effacée",
     "location_reminder_when": "Déclenchement",

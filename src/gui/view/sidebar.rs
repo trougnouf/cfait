@@ -687,9 +687,32 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
     .style(tooltip_style)
     .delay(Duration::from_millis(700));
 
+    // One always-available entry point for the current-location dialog
+    // (raw coordinates, clearing, editing) — per-row buttons only appear on
+    // places that have coordinates, where marking "I am here" applies.
+    let pointer_set = app.core_config.current_location.is_some();
+    let current_btn = button(text("\u{25cf}").size(14).color(if pointer_set {
+        Color::from_rgb(0.3, 0.8, 0.4)
+    } else {
+        Color::from_rgb(0.5, 0.5, 0.5)
+    }))
+    .style(button::text)
+    .padding(2)
+    .on_press(Message::OpenCurrentLocation(
+        app.core_config.current_location.clone().unwrap_or_default(),
+    ));
+    let current_tooltip = tooltip(
+        current_btn,
+        text(rust_i18n::t!("current_location_set")).size(12),
+        tooltip::Position::Top,
+    )
+    .style(tooltip_style)
+    .delay(Duration::from_millis(700));
+
     let header = row![
         text(rust_i18n::t!("locations")).size(14),
         Space::new().width(Length::Fill),
+        current_tooltip,
         clear_tooltip
     ]
     .padding(10)
@@ -719,6 +742,7 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
                     let is_kb_selected = app.active_focus == crate::gui::state::Focus::Sidebar
                         && app.sidebar_selection_idx == i;
                     let is_selected = app.session.selected_locations.contains(loc);
+                    let has_coords = coords.contains_key(loc.as_str());
                     build_aggregate_item_row(
                         item,
                         is_kb_selected,
@@ -731,8 +755,12 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
                         14.0,
                         true,
                         None,
-                        Some(coords.contains_key(loc.as_str())),
-                        Some(app.core_config.current_location.as_deref() == Some(loc.as_str())),
+                        Some(has_coords),
+                        // The current-location button only applies to places
+                        // with coordinates; elsewhere it would just waste space.
+                        has_coords.then(|| {
+                            app.core_config.current_location.as_deref() == Some(loc.as_str())
+                        }),
                     )
                 })
                 .collect::<Vec<_>>(),

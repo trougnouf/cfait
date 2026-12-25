@@ -751,6 +751,7 @@
     "current_location_title": "My current location",
     "current_location_hint": "Place name or lat, lon (empty to clear)",
     "current_location_invalid": "Enter a known place name or coordinates (lat, lon)",
+    "current_location_no_coords": "This place has no coordinates yet — set them first",
     "current_location_saved": "Current location set to %{name}",
     "current_location_cleared": "Current location cleared",
     "location_reminder_when": "Trigger",

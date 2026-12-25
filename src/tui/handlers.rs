@@ -167,28 +167,37 @@ fn resolve_here_in_buffer(state: &mut AppState) {
     }
 }
 
-/// Applies the current-location prompt input: empty clears the pointer, raw
-/// coordinates are stored canonically as `geo:lat,lon`, a place name must
-/// match a known location (so a typo cannot silently leave the device with
-/// an unresolvable position), and the `here` keyword is recognized but
+/// Applies the current-location prompt input via the shared core validator:
+/// empty clears the pointer, raw coordinates are stored canonically as
+/// `geo:lat,lon`, a place name must be known AND have coordinates (so the
+/// pointer always resolves), and the `here` keyword is recognized but
 /// unresolvable without GPS. Persists the per-device config field, which is
 /// excluded from the settings sync payload.
 fn submit_current_location(state: &mut AppState, input: &str) {
-    let input = input.trim();
-    if crate::model::parser::is_here_keyword(input) {
-        state.prompt_error = true;
-        state.message = rust_i18n::t!("could_not_determine_location").to_string();
-        return;
-    }
-    let value = crate::model::normalize_current_location(input);
-    if let Some(v) = &value
-        && !v.starts_with("geo:")
-        && !state.cached_locations.iter().any(|l| l.full_key == *v)
-    {
-        state.prompt_error = true;
-        state.message = rust_i18n::t!("current_location_invalid").to_string();
-        return;
-    }
+    let known: Vec<String> = state
+        .cached_locations
+        .iter()
+        .map(|l| l.full_key.clone())
+        .collect();
+    let coords = crate::model::parser::location_coords_from_aliases(&state.tag_aliases);
+    let value = match crate::model::parse_current_location_input(input, &known, &coords) {
+        Ok(v) => v,
+        Err(e) => {
+            state.prompt_error = true;
+            state.message = match e {
+                crate::model::CurrentLocationError::HereKeyword => {
+                    rust_i18n::t!("could_not_determine_location").to_string()
+                }
+                crate::model::CurrentLocationError::UnknownPlace => {
+                    rust_i18n::t!("current_location_invalid").to_string()
+                }
+                crate::model::CurrentLocationError::PlaceWithoutCoords => {
+                    rust_i18n::t!("current_location_no_coords").to_string()
+                }
+            };
+            return;
+        }
+    };
     {
         let mut cfg = Config::load(state.ctx.as_ref()).unwrap_or_default();
         let old = cfg.clone();
@@ -5058,6 +5067,10 @@ mod tests {
     #[tokio::test]
     async fn current_location_submit_name_coords_and_clear() {
         let (mut state, tx) = location_coords_state();
+        // "home" needs coordinates before it can be the current location.
+        state
+            .tag_aliases
+            .insert("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]);
 
         // Mark the garden shed as this device's current location.
         handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
@@ -5105,6 +5118,25 @@ mod tests {
         assert_eq!(
             state.message,
             rust_i18n::t!("could_not_determine_location").to_string()
+        );
+        assert_eq!(state.current_location, None);
+
+        // A known place without coordinates is rejected too: pointing at it
+        // would leave the device position unknown.
+        state.cached_locations.push(crate::store::AggregateItem {
+            full_key: "barn".to_string(),
+            display_name: "barn".to_string(),
+            count: 1,
+            depth: 0,
+            has_children: false,
+            is_expanded: false,
+        });
+        state.input_buffer = "barn".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(state.prompt_error);
+        assert_eq!(
+            state.message,
+            rust_i18n::t!("current_location_no_coords").to_string()
         );
         assert_eq!(state.current_location, None);
     }

@@ -2115,6 +2115,48 @@ pub fn normalize_current_location(input: &str) -> Option<String> {
     }
 }
 
+/// Why a current-location input was rejected, so clients can show a
+/// localized message.
+#[derive(Debug, PartialEq)]
+pub enum CurrentLocationError {
+    /// The `here` keyword: recognized, but unresolvable without GPS.
+    HereKeyword,
+    /// A place name that is not a known location.
+    UnknownPlace,
+    /// A known place without resolvable coordinates: pointing at it would
+    /// leave the device position unknown, so it is rejected.
+    PlaceWithoutCoords,
+}
+
+/// Validates and normalizes input for the device's current-location pointer.
+/// Returns the normalized pointer (`None` clears it), or the rejection
+/// reason. A place name must be known AND have resolvable coordinates
+/// (alias chains followed, like reminder resolution); raw coordinates are
+/// always accepted. The pointer therefore always resolves to a position.
+pub fn parse_current_location_input(
+    input: &str,
+    known_places: &[String],
+    coords: &HashMap<String, (f64, f64)>,
+) -> Result<Option<String>, CurrentLocationError> {
+    let t = input.trim();
+    if is_here_keyword(t) {
+        return Err(CurrentLocationError::HereKeyword);
+    }
+    match normalize_current_location(t) {
+        None => Ok(None),
+        Some(v) if v.starts_with("geo:") => Ok(Some(v)),
+        Some(name) => {
+            if !known_places.iter().any(|p| p == &name) {
+                return Err(CurrentLocationError::UnknownPlace);
+            }
+            if !coords.contains_key(name.as_str()) {
+                return Err(CurrentLocationError::PlaceWithoutCoords);
+            }
+            Ok(Some(name))
+        }
+    }
+}
+
 /// Result of substituting the `geo:here` keyword in smart-input text.
 #[derive(Debug, PartialEq)]
 pub enum HereSubstitution {
@@ -5558,6 +5600,61 @@ mod here_substitution_tests {
         assert_eq!(
             substitute_here_keyword("geo:hereabouts", Some((1.0, 2.0))),
             HereSubstitution::Resolved("geo:1,2abouts".to_string())
+        );
+    }
+}
+
+#[cfg(test)]
+mod current_location_input_tests {
+    use super::*;
+
+    fn known() -> Vec<String> {
+        vec!["home".to_string(), "barn".to_string()]
+    }
+
+    fn coords() -> HashMap<String, (f64, f64)> {
+        HashMap::from([("home".to_string(), (50.1953, 4.5353))])
+    }
+
+    #[test]
+    fn accepts_clear_raw_coords_and_coorded_places() {
+        assert_eq!(
+            parse_current_location_input("", &known(), &coords()),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_current_location_input("  ", &known(), &coords()),
+            Ok(None)
+        );
+        assert_eq!(
+            parse_current_location_input("50.1, 4.2", &known(), &coords()),
+            Ok(Some("geo:50.1,4.2".to_string()))
+        );
+        assert_eq!(
+            parse_current_location_input("home", &known(), &coords()),
+            Ok(Some("home".to_string()))
+        );
+    }
+
+    #[test]
+    fn rejects_here_unknown_and_coordless_places() {
+        assert_eq!(
+            parse_current_location_input("here", &known(), &coords()),
+            Err(CurrentLocationError::HereKeyword)
+        );
+        assert_eq!(
+            parse_current_location_input("geo:here", &known(), &coords()),
+            Err(CurrentLocationError::HereKeyword)
+        );
+        assert_eq!(
+            parse_current_location_input("hmoe", &known(), &coords()),
+            Err(CurrentLocationError::UnknownPlace)
+        );
+        // Known place, but no coordinates: pointing at it would leave the
+        // device position unknown.
+        assert_eq!(
+            parse_current_location_input("barn", &known(), &coords()),
+            Err(CurrentLocationError::PlaceWithoutCoords)
         );
     }
 }
