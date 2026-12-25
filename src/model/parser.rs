@@ -2111,6 +2111,56 @@ pub fn normalize_current_location(input: &str) -> Option<String> {
     }
 }
 
+/// Result of substituting the `geo:here` keyword in smart-input text.
+#[derive(Debug, PartialEq)]
+pub enum HereSubstitution {
+    /// No `geo:here` keyword present.
+    Absent,
+    /// Every occurrence replaced with the device position's `geo:lat,lon`.
+    Resolved(String),
+    /// Keyword present but the device position is unknown; the caller keeps
+    /// the literal text and warns (mirroring Android's failure path).
+    Unresolved,
+}
+
+/// Substitutes every `geo:here` occurrence (case-insensitive, substring
+/// semantics matching Android's UI-level replacement) with the device
+/// position's coordinates. Desktop clients resolve the position from their
+/// current-location pointer; Android resolves it from GPS before parsing.
+pub fn substitute_here_keyword(input: &str, position: Option<(f64, f64)>) -> HereSubstitution {
+    const NEEDLE: &str = "geo:here";
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0;
+    let mut found = false;
+    for (idx, _) in input.char_indices() {
+        if idx < last {
+            continue;
+        }
+        // The needle is pure ASCII: a window that splits a multi-byte char
+        // fails `get`, and a non-matching window fails the comparison, so
+        // byte slicing here is always on char boundaries.
+        if let Some(window) = input.get(idx..idx + NEEDLE.len())
+            && window.eq_ignore_ascii_case(NEEDLE)
+        {
+            found = true;
+            out.push_str(&input[last..idx]);
+            match position {
+                Some((lat, lon)) => out.push_str(&format!("geo:{},{}", lat, lon)),
+                None => out.push_str(window),
+            }
+            last = idx + NEEDLE.len();
+        }
+    }
+    out.push_str(&input[last..]);
+    if !found {
+        return HereSubstitution::Absent;
+    }
+    match position {
+        Some(_) => HereSubstitution::Resolved(out),
+        None => HereSubstitution::Unresolved,
+    }
+}
+
 pub fn parse_amount_and_unit(
     first: &str,
     second: Option<&str>,
@@ -5442,6 +5492,68 @@ mod current_position_tests {
         assert_eq!(
             resolve_current_position(Some(&stored), &a),
             Some((50.1953, 4.5353))
+        );
+    }
+}
+
+#[cfg(test)]
+mod here_substitution_tests {
+    use super::*;
+
+    #[test]
+    fn absent_without_keyword() {
+        assert_eq!(
+            substitute_here_keyword("Buy milk geo:50.1,4.2", Some((1.0, 2.0))),
+            HereSubstitution::Absent
+        );
+        assert_eq!(
+            substitute_here_keyword("Buy milk", None),
+            HereSubstitution::Absent
+        );
+    }
+
+    #[test]
+    fn resolved_replaces_all_occurrences_case_insensitively() {
+        assert_eq!(
+            substitute_here_keyword("Buy milk geo:here", Some((50.1953, 4.5353))),
+            HereSubstitution::Resolved("Buy milk geo:50.1953,4.5353".to_string())
+        );
+        assert_eq!(
+            substitute_here_keyword("GEO:Here and geo:HERE", Some((1.0, 2.0))),
+            HereSubstitution::Resolved("geo:1,2 and geo:1,2".to_string())
+        );
+    }
+
+    #[test]
+    fn unresolved_when_position_unknown() {
+        assert_eq!(
+            substitute_here_keyword("Buy milk geo:here", None),
+            HereSubstitution::Unresolved
+        );
+    }
+
+    #[test]
+    fn unicode_before_keyword_is_safe() {
+        // Multi-byte characters before the keyword must not break byte
+        // slicing (the needle is ASCII, so windows either match exactly or
+        // are rejected).
+        assert_eq!(
+            substitute_here_keyword("Acheter du lait 🍞 geo:here", Some((1.5, 2.5))),
+            HereSubstitution::Resolved("Acheter du lait 🍞 geo:1.5,2.5".to_string())
+        );
+        assert_eq!(
+            substitute_here_keyword("Ünïcødé geo:here", None),
+            HereSubstitution::Unresolved
+        );
+    }
+
+    #[test]
+    fn substring_semantics_mirror_android() {
+        // Android replaces the bare substring (no word boundaries); a
+        // pathological suffix is replaced the same way here.
+        assert_eq!(
+            substitute_here_keyword("geo:hereabouts", Some((1.0, 2.0))),
+            HereSubstitution::Resolved("geo:1,2abouts".to_string())
         );
     }
 }

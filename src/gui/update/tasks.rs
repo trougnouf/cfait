@@ -1769,7 +1769,23 @@ fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
     app.desc_history.clear();
 
     let raw_text = app.input_value.text();
-    let text_to_submit = raw_text.trim().to_string();
+    let mut text_to_submit = raw_text.trim().to_string();
+
+    // Resolve `geo:here` against this device's current location before
+    // parsing, mirroring Android's UI-level substitution (GPS there, the
+    // current-location pointer here). Unknown position: warn and keep the
+    // literal text, like Android.
+    let position = crate::model::resolve_current_position(
+        app.core_config.current_location.as_deref(),
+        &app.tag_aliases,
+    );
+    match crate::model::parser::substitute_here_keyword(&text_to_submit, position) {
+        crate::model::parser::HereSubstitution::Resolved(t) => text_to_submit = t,
+        crate::model::parser::HereSubstitution::Unresolved => {
+            app.info_msg = Some(rust_i18n::t!("could_not_determine_location").to_string());
+        }
+        crate::model::parser::HereSubstitution::Absent => {}
+    }
 
     if text_to_submit.is_empty() && app.editing_tree_uid.is_none() {
         if !keep_editing {

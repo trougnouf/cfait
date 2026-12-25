@@ -106,7 +106,7 @@ Every item is created from the same smart-syntax line; the type tokens decide wh
 | `dep:` or `depends:`| Set dependency (blocks the task). Supports short UIDs or fuzzy matching by summary. | `dep:"Install foundation"`, `dep:abc1234` |
 | `rel:` or `related:`| Set related task (sibling). Supports short UIDs or fuzzy matching by summary. | `rel:"Master plan"`, `rel:abc1234` |
 | `parent:` | Make the task a subtask of another task. Supports short UIDs or fuzzy matching by summary (resolved like `dep:`/`rel:` at save time). Replaces any previous parent; unresolvable, self- or cyclic references are kept as typed with a warning, like `dep:`. | `parent:"Home garden"`, `parent:abc1234` |
-| `geo:` | Geo-coordinates. | `geo:50.1,4.2`, `geo:here` (Mobile: Fetches GPS) |
+| `geo:` | Geo-coordinates. `geo:here` resolves at submit time to the device's position: GPS on Android, the current-location pointer on desktop (see 2.6); unknown position warns and keeps the literal text. | `geo:50.1,4.2`, `geo:here` |
 | `- ` or `is:note` | Mark task as a note/header (hides checkbox). Notes are `VTODO`-only; on a page line `is:note` is a no-op. | `- Pantry`, `is:note` |
 | `desc:` | Append text to the description. | `desc:"Buy milk"` or `desc:{...}` |
 | `rem:` | Reminder / Alarm. Location-based: `rem:@@loc[:leave][:Nm]` or inline `rem:geo:lat,lon[:leave][:Nm]` (see 4.7). | `rem:10m`, `rem:in 2h20m`, `rem:8pm`, `rem:next friday`, `rem:@@home`, `rem:@@store:500m`, `rem:@@home:leave`, `rem:geo:50.1953,4.5353:500m` |
@@ -181,7 +181,7 @@ Cfait natively supports rendering basic inline Markdown across task summaries, d
 Each desktop device (TUI/GUI) can know its own current position, stored as the per-device `current_location` config field — a location reference that is either a place name (`home`) or raw coordinates (stored canonically as `geo:lat,lon`). It is **never synced**: it is absent from `SyncableConfig`, so changing it neither enters the settings payload nor bumps `settings_updated_at` (same treatment as `local_url`; a device's position must not leak to other devices).
 *   **Resolution:** `resolve_current_position` maps the pointer to coordinates — raw coordinates win, otherwise the named place's alias coordinates (chains followed, like reminder resolution). Unset, unknown name, or a place without coordinates → position unknown, and consumers degrade gracefully.
 *   **Setting it:** from the Locations sidebar tab — TUI: `P` on the selected place opens a prompt pre-filled with that place's name (Enter marks it current; the input also accepts raw coordinates, and empty input clears); GUI: the green-dot button on each location row opens the same dialog. Place names are validated against known locations so a typo cannot silently leave an unresolvable pointer. The current place shows a green dot marker in the list (a raw-coordinates pointer matches no row). The `here` keyword is recognized but reported as unresolvable on desktop (no GPS); Android keeps using real GPS and does not use this pointer.
-*   **Consumers:** none yet beyond storage and the list marker; `geo:here` resolution on desktop, the nearby filter, and desktop location-reminder evaluation are the planned consumers.
+*   **Consumers:** `geo:here` in desktop task input resolves through the pointer at submit time (TUI create/edit, GUI submit; core helper `substitute_here_keyword`, substring semantics mirroring Android, warning + literal text when the position is unknown). The nearby filter and desktop location-reminder evaluation are the remaining planned consumers.
 
 ---
 

@@ -149,6 +149,24 @@ fn submit_location_coords(state: &mut AppState, name: &str, input: &str) {
     state.refresh_filtered_view();
 }
 
+/// Resolves `geo:here` in the input buffer against this device's current
+/// location before parsing, mirroring Android's UI-level substitution
+/// (GPS there, the current-location pointer here). When the position is
+/// unknown the literal text is kept and a warning is shown, like Android.
+fn resolve_here_in_buffer(state: &mut AppState) {
+    let position = crate::model::resolve_current_position(
+        state.current_location.as_deref(),
+        &state.tag_aliases,
+    );
+    match crate::model::parser::substitute_here_keyword(&state.input_buffer, position) {
+        crate::model::parser::HereSubstitution::Resolved(t) => state.input_buffer = t,
+        crate::model::parser::HereSubstitution::Unresolved => {
+            state.message = rust_i18n::t!("could_not_determine_location").to_string();
+        }
+        crate::model::parser::HereSubstitution::Absent => {}
+    }
+}
+
 /// Applies the current-location prompt input: empty clears the pointer, raw
 /// coordinates are stored canonically as `geo:lat,lon`, a place name must
 /// match a known location (so a typo cannot silently leave the device with
@@ -2016,6 +2034,7 @@ pub async fn handle_key_event(
             KeyCode::Char('e') | KeyCode::Char('E')
                 if key.modifiers.contains(KeyModifiers::CONTROL) =>
             {
+                resolve_here_in_buffer(state);
                 state.creating_with_desc = true;
                 state.new_task_title = state.input_buffer.clone();
                 state.input_buffer.clear();
@@ -2042,6 +2061,7 @@ pub async fn handle_key_event(
                 }
             }
             KeyCode::Enter if !state.input_buffer.is_empty() => {
+                resolve_here_in_buffer(state);
                 if state.creating_with_desc {
                     state.new_task_title = state.input_buffer.clone();
                     state.input_buffer.clear();
@@ -2226,6 +2246,7 @@ pub async fn handle_key_event(
         },
         InputMode::Editing => match key.code {
             KeyCode::Enter if !state.input_buffer.is_empty() => {
+                resolve_here_in_buffer(state);
                 let (clean_input_1, new_goals) =
                     crate::model::parser::extract_inline_goals(&state.input_buffer);
                 let (clean_input, new_aliases): (String, HashMap<String, Vec<String>>) =
@@ -5086,5 +5107,87 @@ mod tests {
             rust_i18n::t!("could_not_determine_location").to_string()
         );
         assert_eq!(state.current_location, None);
+    }
+
+    /// State with a calendar ready for task creation.
+    fn creating_state() -> (AppState, tokio::sync::mpsc::Sender<Action>) {
+        let ctx = std::sync::Arc::new(crate::context::TestContext::new());
+        let mut state = AppState::new_with_ctx(ctx);
+        let href = "https://example.test/cal/".to_string();
+        state.calendars.push(crate::model::CalendarListEntry {
+            name: "Remote".to_string(),
+            href: href.clone(),
+            color: None,
+            supports_vjournal: Some(true),
+            supports_vevent: Some(true),
+        });
+        state.active_cal_href = Some(href);
+        state.mode = InputMode::Creating;
+        let (tx, _rx) = tokio::sync::mpsc::channel::<Action>(16);
+        (state, tx)
+    }
+
+    #[tokio::test]
+    async fn geo_here_resolves_via_named_current_location() {
+        let (mut state, tx) = creating_state();
+        state
+            .tag_aliases
+            .insert("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]);
+        state.current_location = Some("home".to_string());
+        state.input_buffer = "Water the tomatoes geo:here".to_string();
+        state.cursor_position = state.input_buffer.chars().count();
+
+        let action =
+            handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        let Some(Action::PersistBatch(actions)) = action else {
+            panic!("expected PersistBatch, got {action:?}");
+        };
+        let crate::journal::Action::Create(task) = &actions[0] else {
+            panic!("expected Create action");
+        };
+        let geo = task.geo.as_deref().expect("task should carry geo");
+        assert_eq!(
+            crate::model::parser::parse_geo_coords(geo),
+            Some((50.1953, 4.5353))
+        );
+        assert!(!task.summary.contains("geo:here"));
+    }
+
+    #[tokio::test]
+    async fn geo_here_resolves_via_raw_coordinate_pointer() {
+        let (mut state, tx) = creating_state();
+        state.current_location = Some("geo:51.5,5.25".to_string());
+        state.input_buffer = "Buy milk geo:here".to_string();
+        state.cursor_position = state.input_buffer.chars().count();
+
+        let action =
+            handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        let Some(Action::PersistBatch(actions)) = action else {
+            panic!("expected PersistBatch, got {action:?}");
+        };
+        let crate::journal::Action::Create(task) = &actions[0] else {
+            panic!("expected Create action");
+        };
+        let geo = task.geo.as_deref().expect("task should carry geo");
+        assert_eq!(
+            crate::model::parser::parse_geo_coords(geo),
+            Some((51.5, 5.25))
+        );
+    }
+
+    #[tokio::test]
+    async fn geo_here_without_position_warns_and_keeps_literal() {
+        let (mut state, tx) = creating_state();
+        // No current location set: the keyword cannot be resolved.
+        state.input_buffer = "Buy milk geo:here".to_string();
+        state.cursor_position = state.input_buffer.chars().count();
+
+        let action =
+            handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(action.is_some(), "task creation should still proceed");
+        assert_eq!(
+            state.message,
+            rust_i18n::t!("could_not_determine_location").to_string()
+        );
     }
 }

@@ -22,10 +22,10 @@ pub use item::{
 
 // Re-export specific parser helpers used across the codebase.
 pub use parser::{
-    alias_expands_to_targets, expand_braces, extract_inline_aliases, extract_inline_goals,
-    find_useless_alias_values, is_here_keyword, is_pure_alias_remainder,
+    HereSubstitution, alias_expands_to_targets, expand_braces, extract_inline_aliases,
+    extract_inline_goals, find_useless_alias_values, is_here_keyword, is_pure_alias_remainder,
     normalize_current_location, resolve_current_position, set_location_coords,
-    validate_alias_integrity,
+    substitute_here_keyword, validate_alias_integrity,
 };
 
 // Re-export extractor for markdown task extraction
