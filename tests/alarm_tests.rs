@@ -327,7 +327,7 @@ fn test_snooze_chain_cleanup() {
 fn test_ics_roundtrip_alarms() {
     // Create task with alarm
     let t_in = Task::new("Ping @14:00 rem:15m", &mock_aliases(), None);
-    let ics = t_in.to_ics();
+    let ics = t_in.to_ics().unwrap();
 
     // Validate ICS string contains VALARM
     assert!(ics.contains("BEGIN:VALARM"));

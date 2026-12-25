@@ -933,10 +933,12 @@ impl TaskStore {
     /// final `rebuild_relation_index` call.
     fn insert_one(&mut self, calendar_href: String, tasks: Vec<Task>) {
         let tag_aliases = Config::tag_aliases(self.ctx.as_ref());
+        let media_policy = crate::model::media::MediaPolicy::from_ctx(self.ctx.as_ref());
         let mut new_map = HashMap::new();
         let mut uids_to_add = Vec::new();
 
         for mut task in tasks {
+            crate::model::media::apply_media_policy(&mut task, &media_policy);
             task.extract_transient_metadata(&tag_aliases);
             let uid = task.uid.clone();
 
@@ -1063,6 +1065,8 @@ impl TaskStore {
     /// in the calendar map and indices are rebuilt to reflect the new relationships.
     pub fn add_task(&mut self, mut task: Task) {
         let tag_aliases = Config::tag_aliases(self.ctx.as_ref());
+        let media_policy = crate::model::media::MediaPolicy::from_ctx(self.ctx.as_ref());
+        crate::model::media::apply_media_policy(&mut task, &media_policy);
         task.extract_transient_metadata(&tag_aliases);
         let href = task.calendar_href.clone();
         let uid = task.uid.clone();
@@ -2288,6 +2292,7 @@ impl TaskStore {
                 root_clone.description != stored_desc || root_clone.inline_media != tree_media;
             if root_changed {
                 root_clone.description = stored_desc;
+                crate::model::media::delete_dropped_spills(&root_clone.inline_media, &tree_media);
                 root_clone.inline_media = tree_media;
                 root_clone.sequence += 1;
             }
@@ -6637,6 +6642,7 @@ mod tests {
             create_event: None,
             goal: None,
             inline_media: std::collections::HashMap::new(),
+            media_quarantined: false,
             // Transient fields
             target_collection: None,
             is_blocked: false,

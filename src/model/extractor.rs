@@ -16,7 +16,7 @@ pub struct ExtractedTask {
     pub status: crate::model::TaskStatus,
     pub percent_complete: Option<u8>,
     pub is_note: bool,
-    pub inline_media: std::collections::HashMap<String, String>,
+    pub inline_media: std::collections::HashMap<String, crate::model::media::MediaPayload>,
 }
 
 fn parse_checkbox(s: &str) -> Option<(crate::model::TaskStatus, Option<u8>, &str)> {
@@ -451,7 +451,7 @@ enum StackItemKind {
 pub fn extract_markdown_tasks(
     input: &str,
     flat_doc: bool,
-    parent_media: &mut std::collections::HashMap<String, String>,
+    parent_media: &mut std::collections::HashMap<String, crate::model::media::MediaPayload>,
 ) -> (String, Vec<ExtractedTask>) {
     // Strip new data: URIs from user input, appending payloads to parent_media
     // so they become cfait-media://UUID placeholders that to_ics can re-inject.

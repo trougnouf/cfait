@@ -39,6 +39,7 @@ use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::sliced::{SignedPosition, SlicedImage, SlicedProtocol};
 use ratatui_image::{FontSize, Resize};
 
+use crate::model::media::{MEDIA_INLINE_CAP, MediaPayload};
 use crate::tui::view::render_markdown;
 
 /// Maximum number of rows a single image may occupy; taller pictures shrink.
@@ -49,7 +50,8 @@ const MAX_IMAGE_DIM: u32 = 8192;
 const MAX_IMAGE_ALLOC: u64 = 64 * 1024 * 1024;
 /// Cap on a `data:` payload before it is base64-decoded: synced text is
 /// untrusted and the pixel limits do not guard the decode of the payload.
-const MAX_MEDIA_PAYLOAD: usize = 32 * 1024 * 1024;
+/// Shared with the model's inline cap.
+const MAX_MEDIA_PAYLOAD: usize = MEDIA_INLINE_CAP;
 /// Upper bound of the protocol cache; the least recently used entry is evicted.
 const MAX_CACHED_IMAGES: usize = 8;
 
@@ -159,7 +161,7 @@ impl ImageCache {
     fn layout_size(
         &mut self,
         key: &ImageKey,
-        media: &HashMap<String, String>,
+        media: &HashMap<String, MediaPayload>,
         width: u16,
     ) -> Option<Size> {
         let font = self.picker.as_ref()?.font_size();
@@ -172,15 +174,18 @@ impl ImageCache {
     fn dimensions(
         &mut self,
         key: &ImageKey,
-        media: &HashMap<String, String>,
+        media: &HashMap<String, MediaPayload>,
     ) -> Option<(u32, u32)> {
         if let Some(dims) = self.dims.get(key) {
             return *dims;
         }
         let dims = match key {
-            ImageKey::Media(id) => media
-                .get(id)
-                .and_then(|payload| data_uri_dimensions(payload)),
+            ImageKey::Media(id) => media.get(id).and_then(|payload| match payload {
+                MediaPayload::Inline(s) => data_uri_dimensions(s),
+                // Spilled payloads exceed the decode cap: placeholder in the TUI,
+                // but they still round-trip losslessly on save.
+                MediaPayload::Spilled { .. } => None,
+            }),
             ImageKey::File(path) => file_dimensions(path),
         };
         self.dims.insert(key.clone(), dims);
@@ -194,7 +199,7 @@ impl ImageCache {
         key: &ImageKey,
         size: Size,
         width: u16,
-        media: &HashMap<String, String>,
+        media: &HashMap<String, MediaPayload>,
     ) -> Option<&SlicedProtocol> {
         match self.entries.get(key) {
             Some(Entry::Failed) => return None,
@@ -209,7 +214,10 @@ impl ImageCache {
         }
         let picker = self.picker.clone()?;
         let image = match key {
-            ImageKey::Media(id) => media.get(id).and_then(|payload| decode_data_uri(payload)),
+            ImageKey::Media(id) => media.get(id).and_then(|payload| match payload {
+                MediaPayload::Inline(s) => decode_data_uri(s),
+                MediaPayload::Spilled { .. } => None,
+            }),
             ImageKey::File(path) => decode_file(path),
         };
         let Some(image) = image else {
@@ -478,7 +486,7 @@ fn media_dir() -> Option<PathBuf> {
 }
 
 /// Map an image target to its source; `None` when v1 does not allow it.
-fn resolve_target(target: &str, media: &HashMap<String, String>) -> Option<ImageKey> {
+fn resolve_target(target: &str, media: &HashMap<String, MediaPayload>) -> Option<ImageKey> {
     let target = target.trim();
     if let Some(id) = target.strip_prefix("cfait-media://") {
         return media
@@ -530,7 +538,7 @@ pub fn compose<'a>(
     md: &'a str,
     width: u16,
     show_images: bool,
-    media: &HashMap<String, String>,
+    media: &HashMap<String, MediaPayload>,
     header: Vec<Line<'a>>,
     cache: &mut ImageCache,
 ) -> (Text<'a>, Vec<ImageSlot>, Vec<u16>) {
@@ -634,7 +642,7 @@ pub fn render(
     scroll: u16,
     slots: &[ImageSlot],
     heights: &[u16],
-    media: &HashMap<String, String>,
+    media: &HashMap<String, MediaPayload>,
     cache: &mut ImageCache,
 ) {
     if slots.is_empty() || area.width < 4 || area.height < 3 {
@@ -708,9 +716,9 @@ mod tests {
         format!("data:image/png;base64,{encoded}")
     }
 
-    fn media_with_png() -> HashMap<String, String> {
+    fn media_with_png() -> HashMap<String, MediaPayload> {
         let mut media = HashMap::new();
-        media.insert("abc".to_string(), tiny_png_data_uri());
+        media.insert("abc".to_string(), MediaPayload::Inline(tiny_png_data_uri()));
         media
     }
 

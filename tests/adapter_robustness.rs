@@ -36,7 +36,7 @@ fn non_ascii_due_does_not_panic() {
 fn max_duration_without_min_survives_roundtrip() {
     let mut t = Task::new("Read a chapter", &std::collections::HashMap::new(), None);
     t.estimated_duration_max = Some(90);
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(ics.contains("X-CFAIT-ESTIMATED-DURATION-MAX:PT90M"));
     let parsed = Task::from_ics(&ics, "e".into(), "h".into(), "c".into()).unwrap();
     assert_eq!(parsed.estimated_duration_max, Some(90));
@@ -265,7 +265,7 @@ fn vtodo_text_with_literal_backslashes_roundtrips() {
     t.summary = "Soak the beans \\n overnight".to_string();
     t.description = "recipe: 2 cups flour, 1 tsp salt\\nrest 10 min".to_string();
     t.locations = vec!["greenhouse, row C:\\new".to_string()];
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     let parsed = Task::from_ics(&ics, "e".into(), "h".into(), "c".into()).unwrap();
     assert_eq!(parsed.summary, t.summary);
     assert_eq!(parsed.description, t.description);
@@ -279,7 +279,7 @@ fn vtodo_text_with_literal_backslashes_roundtrips() {
 fn category_with_literal_comma_roundtrips() {
     let mut t = Task::new("Weed the beds", &std::collections::HashMap::new(), None);
     t.categories = vec!["garden, front bed".to_string()];
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     let parsed = Task::from_ics(&ics, "e".into(), "h".into(), "c".into()).unwrap();
     assert_eq!(parsed.categories, vec!["garden, front bed".to_string()]);
 }
@@ -293,7 +293,7 @@ fn alarm_description_with_newline_and_comma_roundtrips() {
     let mut alarm = Alarm::new_relative(5);
     alarm.description = Some("Preheat to 180C, then\ncheck the crust\\nsmell".to_string());
     t.alarms = vec![alarm];
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     let parsed = Task::from_ics(&ics, "e".into(), "h".into(), "c".into()).unwrap();
     assert_eq!(parsed.alarms.len(), 1);
     assert_eq!(
@@ -308,7 +308,7 @@ fn alarm_description_with_newline_and_comma_roundtrips() {
 fn vtodo_url_with_backslash_sequence_survives() {
     let mut t = Task::new("Read the recipe", &std::collections::HashMap::new(), None);
     t.url = Some("https://example.com/recipe\\nrev2".to_string());
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     let parsed = Task::from_ics(&ics, "e".into(), "h".into(), "c".into()).unwrap();
     assert_eq!(
         parsed.url,
@@ -407,7 +407,7 @@ fn settings_vevent_carrier_roundtrips() {
     let json = r#"{"updated_at":1759000000,"config":{"default_calendar":"/calendars/u/main","tag_aliases":{"work":["work, home"]},"goals":{"g1":{"label":"Read, a lot"}}}}"#;
     let mut t = settings_carrier(json);
     t.sequence = 7;
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(ics.contains("BEGIN:VEVENT"), "carrier must be a VEVENT");
     assert!(ics.contains("END:VEVENT"));
     assert!(!ics.contains("VTODO"), "carrier must not be a VTODO");

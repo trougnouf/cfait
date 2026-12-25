@@ -22,6 +22,7 @@ pub mod model;
 pub mod storage;
 pub mod store;
 pub mod system;
+pub mod write_policy;
 
 #[cfg(feature = "tui")]
 pub mod tui;

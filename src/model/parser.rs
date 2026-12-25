@@ -3,6 +3,7 @@
 // Logic for parsing smart input strings into task properties.
 
 use crate::model::item::LocationEvent;
+use crate::model::media::MediaPayload;
 use crate::model::{Alarm, DateType, Task};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use std::collections::{HashMap, HashSet};
@@ -5019,7 +5020,7 @@ pub fn parse_inline_markdown(text_str: &str) -> Vec<InlineElement<'_>> {
 /// `]`, or end of string.
 pub fn strip_data_uris(
     text: &str,
-    media: &mut std::collections::HashMap<String, String>,
+    media: &mut std::collections::HashMap<String, MediaPayload>,
 ) -> String {
     if !text.contains("data:") {
         return text.to_string();
@@ -5045,7 +5046,7 @@ pub fn strip_data_uris(
                 j += 1;
             }
             let uuid = uuid::Uuid::new_v4().to_string();
-            media.insert(uuid.clone(), text[i..j].to_string());
+            media.insert(uuid.clone(), MediaPayload::Inline(text[i..j].to_string()));
             out.push_str(&format!("cfait-media://{}", uuid));
             i = j;
             run_start = j;
@@ -5072,8 +5073,8 @@ pub fn strip_data_uris(
 /// user are automatically dropped (pruning).
 pub fn extract_referenced_media(
     text: &str,
-    source_media: &std::collections::HashMap<String, String>,
-) -> std::collections::HashMap<String, String> {
+    source_media: &std::collections::HashMap<String, MediaPayload>,
+) -> std::collections::HashMap<String, MediaPayload> {
     let mut target_media = std::collections::HashMap::new();
     let marker = "cfait-media://";
     let mut rest = text;

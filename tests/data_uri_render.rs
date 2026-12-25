@@ -36,7 +36,13 @@ fn from_ics_strips_data_uri_to_placeholder() {
     assert!(!task.description.contains(&blob));
     assert_eq!(count_placeholders(&task.description), 1);
     assert_eq!(task.inline_media.len(), 1);
-    let payload = task.inline_media.values().next().unwrap();
+    let payload = task
+        .inline_media
+        .values()
+        .next()
+        .unwrap()
+        .payload_string()
+        .unwrap();
     assert!(payload.contains("data:image/png;base64,"));
     assert!(payload.contains(&blob));
 }
@@ -66,7 +72,7 @@ fn to_ics_re_injects_placeholder_on_unchanged_description() {
         "cal".to_string(),
     )
     .unwrap();
-    let roundtrip = IcsAdapter::to_ics(&task);
+    let roundtrip = IcsAdapter::to_ics(&task).unwrap();
     assert!(roundtrip.contains("data:image/png"));
     assert_eq!(count_placeholders(&roundtrip), 0);
 }
@@ -87,7 +93,7 @@ fn to_ics_re_injects_after_typo_fix_around_placeholder() {
     task.description = task
         .description
         .replace("line one has a typo", "line one has a fix");
-    let roundtrip = IcsAdapter::to_ics(&task);
+    let roundtrip = IcsAdapter::to_ics(&task).unwrap();
     assert!(roundtrip.contains("data:image/png"));
     assert!(roundtrip.contains("line one has a fix"));
     assert_eq!(count_placeholders(&roundtrip), 0);
@@ -105,7 +111,7 @@ fn to_ics_drops_placeholder_when_user_deletes_it() {
     )
     .unwrap();
     task.description = "just text now".to_string();
-    let roundtrip = IcsAdapter::to_ics(&task);
+    let roundtrip = IcsAdapter::to_ics(&task).unwrap();
     assert!(roundtrip.contains("just text now"));
     assert!(!roundtrip.contains("data:image/png"));
 }
@@ -159,7 +165,7 @@ fn journal_strips_and_round_trips_data_uri() {
     assert_eq!(count_placeholders(&task.description), 1);
     assert_eq!(task.inline_media.len(), 1);
 
-    let roundtrip = IcsAdapter::to_ics(&task);
+    let roundtrip = IcsAdapter::to_ics(&task).unwrap();
     assert!(roundtrip.contains("data:image/png"));
     assert_eq!(count_placeholders(&roundtrip), 0);
 }
@@ -174,7 +180,7 @@ fn extract_markdown_tasks_strips_pasted_data_uris() {
     assert!(!cleaned.contains(&blob));
     assert_eq!(count_placeholders(&cleaned), 1);
     assert_eq!(media.len(), 1);
-    let payload = media.values().next().unwrap();
+    let payload = media.values().next().unwrap().payload_string().unwrap();
     assert!(payload.contains("data:image/png;base64,"));
     assert!(extracted.is_empty() || extracted.iter().all(|t| !t.description.contains("data:")));
 }
@@ -193,7 +199,13 @@ fn extract_markdown_tasks_distributes_media_to_subtasks() {
     assert!(!extracted[0].description.contains("data:"));
     assert!(!extracted[0].description.contains(&blob));
     assert_eq!(extracted[0].inline_media.len(), 1);
-    let payload = extracted[0].inline_media.values().next().unwrap();
+    let payload = extracted[0]
+        .inline_media
+        .values()
+        .next()
+        .unwrap()
+        .payload_string()
+        .unwrap();
     assert!(payload.contains("data:image/png;base64,"));
     assert!(media.is_empty());
 }

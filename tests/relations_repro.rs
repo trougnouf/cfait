@@ -9,7 +9,7 @@ fn test_parent_and_dependency_coexistence() {
     task.parent_uid = Some("parent-123".to_string());
     task.dependencies.push("blocker-456".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Verify string content contains both (this fails if one overwrites the other)
     let parent_present = ics.contains("RELATED-TO;RELTYPE=PARENT:parent-123");
@@ -45,7 +45,7 @@ fn test_multiple_dependencies_with_parent() {
     task.dependencies.push("dep-2".to_string());
     task.dependencies.push("dep-3".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Verify all relations are present in ICS
     assert!(
@@ -81,7 +81,7 @@ fn test_only_parent_no_dependencies() {
     let mut task = Task::new("Parent Only", &HashMap::new(), None);
     task.parent_uid = Some("parent-xyz".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     let parsed =
         Task::from_ics(&ics, "etag".into(), "href".into(), "cal".into()).expect("Parse failed");
 
@@ -95,7 +95,7 @@ fn test_only_dependencies_no_parent() {
     task.dependencies.push("blocker-a".to_string());
     task.dependencies.push("blocker-b".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     let parsed =
         Task::from_ics(&ics, "etag".into(), "href".into(), "cal".into()).expect("Parse failed");
 
@@ -111,7 +111,7 @@ fn test_generic_related_to() {
     task.related_to.push("related-1".to_string());
     task.related_to.push("related-2".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Verify all relations are present in ICS with SIBLING reltype
     assert!(
@@ -139,7 +139,7 @@ fn test_all_relationship_types() {
     task.dependencies.push("blocker-y".to_string());
     task.related_to.push("sibling-z".to_string());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Verify all three types are present
     assert!(

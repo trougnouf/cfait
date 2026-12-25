@@ -9,6 +9,7 @@ pub mod extractor;
 pub mod fractional;
 pub mod item;
 pub mod matcher;
+pub mod media;
 pub mod merge;
 pub mod parser;
 pub mod recurrence;

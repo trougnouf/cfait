@@ -938,6 +938,12 @@ pub struct Config {
     /// Per-device: draw inline images (standalone `![alt](target)` lines) in the
     /// TUI journal body. Never synced — it depends on the terminal in use.
     pub show_images: bool,
+    /// Per-device ceiling for retained inline attachments (bytes of the
+    /// `data:` URI payload). Above the inline cap payloads spill to disk; above
+    /// this ceiling they are dropped and the item becomes read-only so no save
+    /// can overwrite the server copy with a stripped description. Never synced.
+    /// Raising it increases memory/disk exposure to a malicious server.
+    pub max_attachment_bytes: u64,
     pub ui_scale: f32,
     pub sort_cutoff_days: Option<u32>,
     /// When `true`, rank-4 (standard tasks with a due date within the cutoff) are sorted
@@ -1157,6 +1163,7 @@ impl Default for Config {
             hide_aliases_in_sidebar: true,
             show_inline_descriptions: true,
             show_images: true,
+            max_attachment_bytes: 256 * 1024 * 1024,
             ui_scale: 1.0,
             sort_cutoff_days: Some(30),
             sort_standard_by_priority: false,
@@ -1374,6 +1381,21 @@ impl Config {
             }
         }
         Self::load(ctx).map(|c| c.tag_aliases).unwrap_or_default()
+    }
+
+    /// Cheap accessor for the attachment ceiling, from the config cache.
+    pub fn media_ceiling(ctx: &dyn AppContext) -> u64 {
+        if let Ok(path) = ctx.get_config_file_path() {
+            let guard = CONFIG_CACHE.read().unwrap();
+            if let Some((cached_path, config)) = guard.as_ref()
+                && cached_path == &path
+            {
+                return config.max_attachment_bytes;
+            }
+        }
+        Self::load(ctx)
+            .map(|c| c.max_attachment_bytes)
+            .unwrap_or(256 * 1024 * 1024)
     }
 
     /// Cheap accessor for the device's `current_location` pointer, cloning
@@ -2108,6 +2130,14 @@ impl Config {
                 None,
                 Some(
                     " # Boolean: Draw inline images (standalone ![alt](target) lines) in the TUI journal body. Per-device, never synced.",
+                ),
+            ),
+            (
+                "max_attachment_bytes =",
+                None,
+                None,
+                Some(
+                    " # Integer: ceiling in bytes for retained inline attachments (data: URIs). Above the 32 MiB inline cap payloads spill to disk; above this ceiling the item becomes read-only so saves cannot overwrite the server copy. Per-device, never synced. Security note: raising it increases memory/disk exposure to a malicious server. Default 268435456 (256 MiB).",
                 ),
             ),
             (

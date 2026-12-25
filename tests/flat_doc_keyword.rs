@@ -297,7 +297,7 @@ fn ics_roundtrip_preserves_flat() {
     let mut t = Task::new("Garden plans is:flat", &aliases, None);
     t.uid = "flat-ics".to_string();
 
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(
         ics.contains("BEGIN:VTODO"),
         "a flat task stays a VTODO:\n{ics}"
@@ -409,7 +409,7 @@ fn page_converted_to_flat_becomes_a_togglable_task() {
     );
 
     // And it must serialize as a VTODO, not a VJOURNAL.
-    let ics = after.to_ics();
+    let ics = after.to_ics().unwrap();
     assert!(
         ics.contains("BEGIN:VTODO"),
         "a converted page stays a VTODO:\n{ics}"

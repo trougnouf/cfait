@@ -442,7 +442,7 @@ fn pasted_tagged_lines_are_reminted_on_create() {
     existing.calendar_href = "local://default".to_string();
     store.add_task(existing.clone());
 
-    let mut media: HashMap<String, String> = HashMap::new();
+    let mut media: HashMap<String, cfait::model::media::MediaPayload> = HashMap::new();
     let (mut root_desc, extracted) = cfait::model::extractor::extract_markdown_tasks(
         "- [ ] sketch the pear tree <!-- uid:22222222-2222-2222-2222-222222222222 -->",
         false,

@@ -96,7 +96,7 @@ fn test_due_only_without_recurrence_keeps_no_start() {
 #[test]
 fn test_recurring_task_serializes_dtstart() {
     let task = parse("Water plants @2026-11-02 rec:weekly");
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     assert!(
         ics.contains("DTSTART;VALUE=DATE:20261102"),
@@ -114,7 +114,7 @@ fn test_recurring_task_with_datetime_due_serializes_matching_dtstart() {
         Utc.with_ymd_and_hms(2026, 11, 2, 15, 0, 0).unwrap(),
     ));
     task.rrule = Some("FREQ=DAILY".to_string());
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     assert!(
         ics.contains("DTSTART:20261102T150000Z"),
@@ -135,7 +135,7 @@ fn test_legacy_recurring_item_without_start_is_repaired_on_write() {
     task.rrule = Some("FREQ=WEEKLY".to_string());
     assert!(task.dtstart.is_none());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     assert!(
         ics.contains("DTSTART;VALUE=DATE:20261102"),
         "Legacy item must be serialized with a DTSTART derived from DUE. Got:\n{}",
@@ -149,7 +149,7 @@ fn test_recurring_item_without_any_date_gets_today_anchor() {
     task.rrule = Some("FREQ=DAILY".to_string());
     assert!(task.dtstart.is_none() && task.due.is_none());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     let today = chrono::Local::now()
         .date_naive()
         .format("%Y%m%d")
@@ -165,7 +165,7 @@ fn test_recurring_item_without_any_date_gets_today_anchor() {
 fn test_non_recurring_due_only_task_still_omits_dtstart() {
     // Existing behavior for non-recurring tasks must not change.
     let task = parse("Buy milk @2026-11-02");
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     assert!(ics.contains("DUE;VALUE=DATE:20261102"));
     assert!(
@@ -182,7 +182,7 @@ fn test_non_recurring_due_only_task_still_omits_dtstart() {
 #[test]
 fn test_roundtrip_recurring_all_day_task() {
     let original = parse("Water plants @2026-11-02 rec:weekly");
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     let restored = Task::from_ics(
         &ics,
@@ -458,7 +458,7 @@ fn test_recurrence_advance_keeps_anchored_task_ready() {
 #[test]
 fn test_anchored_marker_survives_ics_roundtrip() {
     let task = parse("Anchored recurring @5d rec:weekly");
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     assert!(
         ics.contains("X-CFAIT-ANCHORED-START"),
         "anchored task must serialize the marker. Got:\n{}",
@@ -490,7 +490,7 @@ fn test_anchored_marker_survives_ics_roundtrip() {
 fn test_explicit_start_due_recurrence_roundtrips_as_deferred() {
     let task = parse("Explicit ^@5d rec:weekly");
     assert!(!task.has_anchored_recurrence_start());
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     assert!(
         !ics.contains("X-CFAIT-ANCHORED-START"),
         "explicit ^@ must not carry the anchor marker. Got:\n{}",
@@ -529,7 +529,7 @@ fn test_legacy_item_repaired_with_anchor_marker() {
     task.rrule = Some("FREQ=WEEKLY".to_string());
     assert!(task.dtstart.is_none() && !task.has_anchored_recurrence_start());
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
     assert!(ics.contains("DTSTART"), "legacy item must gain a DTSTART");
     assert!(
         ics.contains("X-CFAIT-ANCHORED-START"),

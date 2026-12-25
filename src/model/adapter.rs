@@ -115,9 +115,12 @@ const HANDLED_KEYS: &[&str] = &[
 /// Return the description to serialize into ICS, re-injecting original `data:`
 /// URI payloads for any `cfait-media://UUID` placeholders that survive in the
 /// edited description. Placeholders that the user deleted are not re-injected.
-fn description_for_ics(task: &Task) -> String {
+///
+/// Fails when a spilled payload cannot be read back: the save must abort
+/// rather than serialize a stripped description over the server copy.
+fn description_for_ics(task: &Task) -> Result<String, String> {
     if task.inline_media.is_empty() {
-        return task.description.clone();
+        return Ok(task.description.clone());
     }
     let marker = "cfait-media://";
     let mut out = String::new();
@@ -135,7 +138,14 @@ fn description_for_ics(task: &Task) -> String {
         }
         let uuid = &after[..end];
         if let Some(payload) = task.inline_media.get(uuid) {
-            out.push_str(payload);
+            match payload.payload_string() {
+                Ok(s) => out.push_str(&s),
+                Err(e) => {
+                    return Err(format!(
+                        "media payload {uuid} could not be read back ({e}); save aborted to avoid overwriting the server copy with a stripped description"
+                    ));
+                }
+            }
         } else {
             out.push_str(marker);
             out.push_str(uuid);
@@ -143,7 +153,7 @@ fn description_for_ics(task: &Task) -> String {
         rest = &after[end..];
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 /// Insert `content` immediately before the last occurrence of `marker`
@@ -289,8 +299,8 @@ impl IcsAdapter {
         new_parts.join(";")
     }
 
-    pub fn to_ics(task: &Task) -> String {
-        let desc = description_for_ics(task);
+    pub fn to_ics(task: &Task) -> Result<String, String> {
+        let desc = description_for_ics(task)?;
         if task.is_journal {
             let mut buffer = String::new();
             buffer.push_str("BEGIN:VCALENDAR\r\n");
@@ -407,7 +417,7 @@ impl IcsAdapter {
 
             buffer.push_str("END:VJOURNAL\r\n");
             buffer.push_str("END:VCALENDAR\r\n");
-            return buffer;
+            return Ok(buffer);
         }
 
         if task.is_event {
@@ -431,7 +441,7 @@ impl IcsAdapter {
             }
             let mut calendar = Calendar::new();
             calendar.push(event);
-            return calendar.to_string();
+            return Ok(calendar.to_string());
         }
 
         let mut todo = Todo::new();
@@ -837,7 +847,7 @@ impl IcsAdapter {
             ics = insert_before(&ics, "END:VCALENDAR", &extra);
         }
 
-        ics
+        Ok(ics)
     }
 
     pub fn from_ics(
@@ -1132,6 +1142,7 @@ impl IcsAdapter {
                 create_event: None,
                 goal: None,
                 inline_media,
+                media_quarantined: false,
                 target_collection: None,
                 is_blocked: false,
                 is_implicitly_blocked: false,
@@ -1249,6 +1260,7 @@ impl IcsAdapter {
                 create_event: None,
                 goal: None,
                 inline_media: std::collections::HashMap::new(),
+                media_quarantined: false,
                 target_collection: None,
                 is_blocked: false,
                 is_implicitly_blocked: false,
@@ -1919,6 +1931,7 @@ impl IcsAdapter {
             create_event,
             goal,
             inline_media,
+            media_quarantined: false,
             target_collection: None,
             is_blocked: false,
             is_implicitly_blocked: false,

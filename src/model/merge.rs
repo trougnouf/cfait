@@ -78,6 +78,7 @@ pub fn three_way_merge(base: &Task, local: &Task, server: &Task) -> Option<Task>
         create_event: _,
         goal: _,
         inline_media: _,
+        media_quarantined: _,
         is_blocked: _,
         is_implicitly_blocked: _,
         is_implicitly_future: _,

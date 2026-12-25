@@ -578,8 +578,15 @@ pub struct Task {
     /// to entries in this map. On `to_ics`, each placeholder is replaced
     /// with its original payload — so editing text *around* a placeholder
     /// preserves the image, while deleting the placeholder drops it.
+    /// Payloads above the inline cap are spilled to disk (see `model::media`).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub inline_media: HashMap<String, String>,
+    pub inline_media: HashMap<String, crate::model::media::MediaPayload>,
+    /// Set at ingest when an attachment exceeded `max_attachment_bytes` and
+    /// was not retained. Every write path refuses such items, so the server
+    /// copy is never overwritten with a stripped description. Only ever set,
+    /// never cleared here; a fresh parse from the server recomputes it.
+    #[serde(default)]
+    pub media_quarantined: bool,
 
     // Transient UI/runtime fields (not serialized)
     #[serde(skip)]
@@ -1090,6 +1097,7 @@ impl Task {
             create_event: None,
             goal: None,
             inline_media: HashMap::new(),
+            media_quarantined: false,
             target_collection: None,
             is_blocked: false,
             is_implicitly_blocked: false,
@@ -1947,7 +1955,10 @@ impl Task {
     }
 
     /// Serialize this Task into VCALENDAR string.
-    pub fn to_ics(&self) -> String {
+    ///
+    /// Fails when a spilled media payload cannot be read back: the save must
+    /// abort rather than serialize a stripped description.
+    pub fn to_ics(&self) -> Result<String, String> {
         crate::model::IcsAdapter::to_ics(self)
     }
 

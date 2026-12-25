@@ -137,7 +137,7 @@ fn plain_reminders_still_parse() {
 #[test]
 fn ics_roundtrip_location_alarm() {
     let mut t = parse("Buy milk rem:@@store:300m @@errands");
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(ics.contains("X-CFAIT-LOC-ALARM:"));
     // Location alarms must not be emitted as VALARM triggers.
     assert!(!ics.contains("BEGIN:VALARM"));
@@ -474,7 +474,7 @@ fn parse_rem_geo_invalid_is_not_a_location_reminder() {
 #[test]
 fn parse_rem_geo_ics_roundtrip() {
     let t = parse("Dentist rem:geo:50.1953,4.5353:100m");
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(ics.contains("X-CFAIT-LOC-ALARM:"));
     let t2 = Task::from_ics(&ics, "e".into(), "h".into(), "cal".into()).unwrap();
     match &t2.alarms[0].trigger {

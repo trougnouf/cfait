@@ -19,7 +19,7 @@ fn test_session_roundtrip_persistence() {
     });
 
     // Serialize to ICS
-    let ics_string = original.to_ics();
+    let ics_string = original.to_ics().unwrap();
 
     // Ensure the custom property is present in the output
     assert!(ics_string.contains("X-CFAIT-SESSION:1700000000/1700003600"));

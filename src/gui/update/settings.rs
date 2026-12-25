@@ -1178,7 +1178,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             Task::perform(
                 async move {
                     let tasks = tasks_result.map_err(|e| e.to_string())?;
-                    let ics_content = LocalStorage::to_ics_string(&tasks);
+                    let ics_content = LocalStorage::to_ics_string(&tasks)?;
 
                     let cal_id = if let Some(local_id) = cal_name.strip_prefix("local://") {
                         local_id.to_string()

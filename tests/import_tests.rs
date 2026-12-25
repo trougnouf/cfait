@@ -282,7 +282,7 @@ fn test_import_with_timestamps_backfills_created_and_modified_from_dtstamp() {
 
     // CREATED / LAST-MODIFIED survive ICS serialization (DTSTAMP is rewritten
     // per RFC 5545, so the backfilled copies are what persist on export/sync).
-    let ics = t.to_ics();
+    let ics = t.to_ics().unwrap();
     assert!(ics.contains("CREATED:20220304T050607Z"), "export: {ics}");
     assert!(
         ics.contains("LAST-MODIFIED:20220304T050607Z"),
@@ -306,7 +306,7 @@ fn test_import_without_timestamps_leaves_dtstamp_only_task_untitled_timestamps()
     // last_modified_date() in memory and is rewritten on export).
     assert!(t.created_date().is_none());
     assert!(t.last_modified_date().is_some());
-    assert!(!t.to_ics().contains("CREATED:"));
+    assert!(!t.to_ics().unwrap().contains("CREATED:"));
 }
 
 #[test]

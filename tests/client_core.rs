@@ -382,7 +382,7 @@ async fn test_carrier_412_newer_server_wins() {
 
     // 2. The server copy holds the newer payload revision.
     let server_carrier = carrier_task(&url, 2000, "server-etag");
-    let server_ics = IcsAdapter::to_ics(&server_carrier);
+    let server_ics = IcsAdapter::to_ics(&server_carrier).unwrap();
     let mock_fetch = server
         .mock("REPORT", "/cal/")
         .with_status(207)
@@ -460,7 +460,7 @@ async fn test_carrier_412_newer_local_reputs() {
 
     // 2. The server copy holds an older revision.
     let server_carrier = carrier_task(&url, 500, "server-etag");
-    let server_ics = IcsAdapter::to_ics(&server_carrier);
+    let server_ics = IcsAdapter::to_ics(&server_carrier).unwrap();
     let mock_fetch = server
         .mock("REPORT", "/cal/")
         .with_status(207)

@@ -336,8 +336,23 @@ impl TaskController {
 
     /// Process a batch of actions atomically to ensure proper journal queueing.
     /// This is an instantaneous operation that saves to disk and returns without hitting the network.
-    pub async fn persist_changes(&self, actions: Vec<Action>) -> Result<(), String> {
+    pub async fn persist_changes(&self, mut actions: Vec<Action>) -> Result<(), String> {
         let _persist_guard = get_persist_lock().lock().await;
+
+        // Apply the media retention policy to outgoing tasks, then refuse any
+        // write the policy forbids - before anything is persisted, local or
+        // remote, so a stripped description can never overwrite a server copy.
+        let media_policy = crate::model::media::MediaPolicy::from_ctx(self.ctx.as_ref());
+        let write_policy = crate::write_policy::WritePolicy::default();
+        for action in &mut actions {
+            if let Some(task) = action.task_mut() {
+                crate::model::media::apply_media_policy(task, &media_policy);
+                if let Err(reason) = crate::write_policy::check_write(task, &write_policy) {
+                    return Err(format!("task {} not saved: {reason}", task.uid));
+                }
+            }
+        }
+
         let mut remote_actions = Vec::new();
 
         enum LocalOp {

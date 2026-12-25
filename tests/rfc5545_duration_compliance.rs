@@ -29,7 +29,7 @@ fn test_task_with_due_and_duration_uses_x_estimated() {
     ));
     task.estimated_duration = Some(60);
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Should contain DUE
     assert!(ics.contains("DUE:"), "ICS should contain DUE property");
@@ -55,7 +55,7 @@ fn test_task_with_only_duration_uses_standard_property() {
     task.estimated_duration = Some(120);
     // No due date set
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Should NOT contain DUE
     assert!(!ics.contains("DUE:"), "ICS should not contain DUE property");
@@ -83,7 +83,7 @@ fn test_task_with_allday_due_and_duration_uses_x_estimated() {
     ));
     task.estimated_duration = Some(90);
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Should contain DUE with VALUE=DATE
     assert!(
@@ -115,7 +115,7 @@ fn test_task_without_duration_only_due() {
     ));
     // No estimated_duration
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Should contain DUE
     assert!(ics.contains("DUE:"), "ICS should contain DUE");
@@ -241,7 +241,7 @@ fn test_roundtrip_task_with_due_and_duration() {
     original.estimated_duration = Some(180); // 3 hours
 
     // Serialize
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     // Verify RFC compliance in serialized form
     assert!(ics.contains("DUE:"));
@@ -270,7 +270,7 @@ fn test_roundtrip_task_with_only_duration() {
     // No due date
 
     // Serialize
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     // Should use standard DURATION
     assert!(!ics.contains("DUE:"));
@@ -301,7 +301,7 @@ fn test_roundtrip_preserves_property_choice() {
     ));
     task1.estimated_duration = Some(60);
 
-    let ics1 = task1.to_ics();
+    let ics1 = task1.to_ics().unwrap();
     let restored1 =
         Task::from_ics(&ics1, "e1".to_string(), "h1".to_string(), "c1".to_string()).unwrap();
 
@@ -311,7 +311,7 @@ fn test_roundtrip_preserves_property_choice() {
     let mut task2 = parse("Task 2");
     task2.estimated_duration = Some(90);
 
-    let ics2 = task2.to_ics();
+    let ics2 = task2.to_ics().unwrap();
     let restored2 =
         Task::from_ics(&ics2, "e2".to_string(), "h2".to_string(), "c2".to_string()).unwrap();
 
@@ -333,7 +333,7 @@ fn test_regression_radicale_serialization_error() {
     ));
     task.estimated_duration = Some(30);
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Critical: Verify we don't violate RFC 5545
     let has_due = ics.contains("DUE:");
@@ -371,7 +371,7 @@ fn test_allday_task_with_duration_uses_x_prop() {
     ));
     task.estimated_duration = Some(60); // 1 hour
 
-    let ics = task.to_ics();
+    let ics = task.to_ics().unwrap();
 
     // Verify it is an all-day task
     assert!(

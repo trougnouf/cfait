@@ -15,7 +15,7 @@ fn test_export_single_task() {
     let task = Task::new("Test Task", &HashMap::new(), None);
     let tasks = vec![task];
 
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     assert!(ics.contains("BEGIN:VCALENDAR"));
     assert!(ics.contains("SUMMARY:Test Task"));
@@ -30,7 +30,7 @@ fn test_export_multiple_tasks() {
     let task3 = Task::new("Task Three", &HashMap::new(), None);
     let tasks = vec![task1, task2, task3];
 
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     assert_eq!(ics.matches("BEGIN:VTODO").count(), 3);
     assert!(ics.contains("SUMMARY:Task One"));
@@ -40,7 +40,7 @@ fn test_export_multiple_tasks() {
 #[serial]
 fn test_export_empty_task_list() {
     let tasks: Vec<Task> = vec![];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VCALENDAR"));
     assert_eq!(ics.matches("BEGIN:VTODO").count(), 0);
 }
@@ -53,7 +53,7 @@ fn test_export_task_with_due_date() {
         Utc.with_ymd_and_hms(2026, 3, 15, 14, 30, 0).unwrap(),
     ));
     let tasks = vec![task];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("DUE:20260315T143000Z"));
 }
 
@@ -67,7 +67,7 @@ fn test_export_task_with_alarm() {
     task.alarms.push(Alarm::new_relative(15));
     let tasks = vec![task];
 
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VALARM"));
     assert!(ics.contains("TRIGGER:-PT15M"));
 }
@@ -78,7 +78,7 @@ fn test_export_task_with_priority() {
     let mut task = Task::new("High Priority Task", &HashMap::new(), None);
     task.priority = 1;
     let tasks = vec![task];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("PRIORITY:1"));
 }
 
@@ -89,7 +89,7 @@ fn test_export_completed_task() {
     task.status = TaskStatus::Completed;
     task.percent_complete = Some(100);
     let tasks = vec![task];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("STATUS:COMPLETED"));
 }
 
@@ -99,7 +99,7 @@ fn test_export_task_with_recurrence() {
     let mut task = Task::new("Weekly Task", &HashMap::new(), None);
     task.rrule = Some("FREQ=WEEKLY;BYDAY=MO,WE,FR".to_string());
     let tasks = vec![task];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR"));
 }
 
@@ -108,7 +108,7 @@ fn test_export_task_with_recurrence() {
 fn test_export_task_with_relative_recurrence() {
     let task = Task::new("Water plants @after 1w", &HashMap::new(), None);
     let tasks = vec![task.clone()];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     assert!(ics.contains("RRULE:FREQ=WEEKLY;INTERVAL=1"));
     assert!(ics.contains("X-CFAIT-RECUR-FROM-COMPLETION:TRUE"));
@@ -175,7 +175,7 @@ fn test_export_journal_task() {
     task.is_journal = true;
     let tasks = vec![task];
 
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VJOURNAL"));
     assert!(ics.contains("SUMMARY:Garden journal"));
     assert_eq!(ics.matches("BEGIN:VJOURNAL").count(), 1);
@@ -191,7 +191,7 @@ fn test_export_mixed_vtodo_and_vjournal() {
     journal.is_journal = true;
     let tasks = vec![todo, journal];
 
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert_eq!(ics.matches("BEGIN:VTODO").count(), 1);
     assert_eq!(ics.matches("BEGIN:VJOURNAL").count(), 1);
 }
@@ -231,7 +231,7 @@ fn test_roundtrip_vjournal() {
     LocalStorage::save_for_href(&ctx, href, &[original.clone()]).unwrap();
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VJOURNAL"));
 
     let result = LocalStorage::import_from_ics(&ctx, import_href, &ics);
@@ -259,7 +259,7 @@ fn test_roundtrip_mixed_vtodo_vjournal() {
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
     assert_eq!(tasks.len(), 2);
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     let result = LocalStorage::import_from_ics(&ctx, import_href, &ics);
     assert!(result.is_ok());
@@ -287,7 +287,7 @@ fn test_roundtrip_simple_task() {
 
     // 2. Export
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     // 3. Import to new calendar
     let import_href = "local://roundtrip-import-1";
@@ -315,7 +315,7 @@ fn test_roundtrip_multiple_tasks() {
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
     assert_eq!(tasks.len(), 3);
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     let import_href = "local://roundtrip-import-2";
     let result = LocalStorage::import_from_ics(&ctx, import_href, &ics);
@@ -334,7 +334,7 @@ fn test_priority_clamp_export_and_import() {
     let mut task = Task::new("Prio Export Task", &HashMap::new(), None);
     task.priority = 15;
     let tasks = vec![task];
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("PRIORITY:9"));
 
     let ics_in = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Cfait//Export//EN\r\nBEGIN:VTODO\r\nUID:uid-prio\r\nSUMMARY:Prio Import\r\nPRIORITY:15\r\nEND:VTODO\r\nEND:VCALENDAR";
@@ -364,7 +364,7 @@ fn test_roundtrip_task_with_all_fields() {
     LocalStorage::save_for_href(&ctx, href, &[original.clone()]).unwrap();
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     let import_href = "local://roundtrip-import-3";
     LocalStorage::import_from_ics(&ctx, import_href, &ics).unwrap();
@@ -391,7 +391,7 @@ fn test_roundtrip_preserves_completed_status() {
     LocalStorage::save_for_href(&ctx, href, &[original.clone()]).unwrap();
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     let import_href = "local://roundtrip-import-4";
     LocalStorage::import_from_ics(&ctx, import_href, &ics).unwrap();
@@ -415,7 +415,7 @@ fn test_roundtrip_allday_date() {
     LocalStorage::save_for_href(&ctx, href, &[original.clone()]).unwrap();
 
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
 
     assert!(ics.contains("DUE;VALUE=DATE:20260704"));
 
@@ -456,7 +456,7 @@ fn test_full_chain_create_export_import() {
     LocalStorage::save_for_href(&ctx, original_href, &all_tasks).unwrap();
 
     let saved_tasks = LocalStorage::load_for_href(&ctx, original_href).unwrap();
-    let exported_ics = LocalStorage::to_ics_string(&saved_tasks);
+    let exported_ics = LocalStorage::to_ics_string(&saved_tasks).unwrap();
 
     let import_result = LocalStorage::import_from_ics(&ctx, backup_href, &exported_ics);
     assert!(import_result.is_ok());
@@ -480,7 +480,7 @@ fn test_export_then_merge_import() {
     LocalStorage::save_for_href(&ctx, calendar_b, &[task_b1]).unwrap();
 
     let tasks_a = LocalStorage::load_for_href(&ctx, calendar_a).unwrap();
-    let ics_a = LocalStorage::to_ics_string(&tasks_a);
+    let ics_a = LocalStorage::to_ics_string(&tasks_a).unwrap();
 
     LocalStorage::import_from_ics(&ctx, calendar_b, &ics_a).unwrap();
 
@@ -503,7 +503,7 @@ fn test_roundtrip_archived_vjournal_ics() {
 
     LocalStorage::save_for_href(&ctx, href, std::slice::from_ref(&original)).unwrap();
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VJOURNAL"));
     assert!(ics.contains("X-CFAIT-ARCHIVED:TRUE"));
 
@@ -532,7 +532,7 @@ fn test_vjournal_never_carries_note_kind_ics() {
     LocalStorage::save_for_href(&ctx, href, std::slice::from_ref(&original)).unwrap();
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
     assert!(!tasks[0].is_note, "VJOURNAL parse must drop the note flag");
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VJOURNAL"));
     assert!(!ics.contains("X-CFAIT-KIND"));
 
@@ -561,7 +561,7 @@ fn test_roundtrip_archived_vtodo_ics() {
 
     LocalStorage::save_for_href(&ctx, href, std::slice::from_ref(&original)).unwrap();
     let tasks = LocalStorage::load_for_href(&ctx, href).unwrap();
-    let ics = LocalStorage::to_ics_string(&tasks);
+    let ics = LocalStorage::to_ics_string(&tasks).unwrap();
     assert!(ics.contains("BEGIN:VTODO"));
     assert!(ics.contains("X-CFAIT-ARCHIVED:TRUE"));
 
@@ -578,6 +578,6 @@ fn test_roundtrip_archived_vtodo_ics() {
 fn test_unarchived_page_omits_ics_property() {
     let mut page = Task::new("Fresh notes is:page", &HashMap::new(), None);
     page.archived = false;
-    let ics = LocalStorage::to_ics_string(&[page]);
+    let ics = LocalStorage::to_ics_string(&[page]).unwrap();
     assert!(!ics.contains("X-CFAIT-ARCHIVED"));
 }

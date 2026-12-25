@@ -257,7 +257,7 @@ impl RustyClient {
                 } else {
                     // Local is at least as new: re-PUT over the server copy.
                     // We just fetched it, so the wildcard precondition holds.
-                    let ics_string = IcsAdapter::to_ics(task);
+                    let ics_string = IcsAdapter::to_ics(task)?;
                     match client
                         .request(PutResource::new(path).update(
                             ics_string,
@@ -287,12 +287,19 @@ impl RustyClient {
         client: &CalDavClient<HttpsClient>,
         task: &Task,
     ) -> Result<StepResult, String> {
+        // Write policy: never overwrite a server copy we could not reproduce.
+        if let Err(reason) =
+            crate::write_policy::check_write(task, &crate::write_policy::WritePolicy::default())
+        {
+            return Err(format!("task {} not saved: {reason}", task.uid));
+        }
+
         let path = fix_and_encode_path(
             client,
             &task.calendar_href,
             Some(&format!("{}.ics", task.uid)),
         );
-        let ics_string = IcsAdapter::to_ics(task);
+        let ics_string = IcsAdapter::to_ics(task)?;
 
         let config = crate::config::Config::load(self.ctx.as_ref()).unwrap_or_default();
         let events_enabled = config.create_events_for_tasks;
@@ -409,6 +416,13 @@ impl RustyClient {
         client: &CalDavClient<HttpsClient>,
         task: &Task,
     ) -> Result<StepResult, String> {
+        // Write policy: never overwrite a server copy we could not reproduce.
+        if let Err(reason) =
+            crate::write_policy::check_write(task, &crate::write_policy::WritePolicy::default())
+        {
+            return Err(format!("task {} not saved: {reason}", task.uid));
+        }
+
         let config = crate::config::Config::load(self.ctx.as_ref()).unwrap_or_default();
         let events_enabled = config.create_events_for_tasks;
         let delete_on_completion = config.delete_events_on_completion;
@@ -423,7 +437,7 @@ impl RustyClient {
             fix_and_encode_path(client, &task.href, None)
         };
 
-        let ics_string = IcsAdapter::to_ics(task);
+        let ics_string = IcsAdapter::to_ics(task)?;
         // A pending-refresh or missing etag means the server resource exists
         // but its version is unknown: match any current representation (`*`)
         // instead of sending a malformed empty If-Match header. Otherwise
@@ -488,7 +502,7 @@ impl RustyClient {
                         // The server is unchanged, so retry the PUT with `If-Match: *`,
                         // which matches any existing representation. We just fetched the
                         // resource, so it exists and the precondition cannot fail again.
-                        let ics_string = IcsAdapter::to_ics(task);
+                        let ics_string = IcsAdapter::to_ics(task)?;
                         match client
                             .request(PutResource::new(&path).update(
                                 ics_string,
@@ -626,6 +640,13 @@ impl RustyClient {
         client: &CalDavClient<HttpsClient>,
         task: &Task,
     ) -> Result<StepResult, String> {
+        // Write policy: never overwrite a server copy we could not reproduce.
+        if let Err(reason) =
+            crate::write_policy::check_write(task, &crate::write_policy::WritePolicy::default())
+        {
+            return Err(format!("task {} not saved: {reason}", task.uid));
+        }
+
         let config = crate::config::Config::load(self.ctx.as_ref()).unwrap_or_default();
         let events_enabled = config.create_events_for_tasks;
         let delete_on_completion = config.delete_events_on_completion;
@@ -704,6 +725,13 @@ impl RustyClient {
     }
 
     async fn handle_move(&self, task: &Task, new_cal: &str) -> Result<StepResult, String> {
+        // Write policy: never overwrite a server copy we could not reproduce.
+        if let Err(reason) =
+            crate::write_policy::check_write(task, &crate::write_policy::WritePolicy::default())
+        {
+            return Err(format!("task {} not saved: {reason}", task.uid));
+        }
+
         let config = crate::config::Config::load(self.ctx.as_ref()).unwrap_or_default();
         let events_enabled = config.create_events_for_tasks;
         let delete_on_completion = config.delete_events_on_completion;

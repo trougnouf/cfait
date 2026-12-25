@@ -28,6 +28,26 @@ pub enum Action {
     Move(Task, String),
 }
 
+impl Action {
+    /// The task this action acts on, if any.
+    pub fn task(&self) -> Option<&Task> {
+        match self {
+            Action::Create(t) | Action::Update(t) | Action::Delete(t) | Action::Move(t, _) => {
+                Some(t)
+            }
+        }
+    }
+
+    /// Mutable access to the task, for policy application before persisting.
+    pub fn task_mut(&mut self) -> Option<&mut Task> {
+        match self {
+            Action::Create(t) | Action::Update(t) | Action::Delete(t) | Action::Move(t, _) => {
+                Some(t)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct UndoRecord {
     pub description: String,

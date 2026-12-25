@@ -428,7 +428,7 @@ fn test_rfc5545_until_and_exdate_type_alignment() {
 
     // 1. Task with time (offset-aware)
     let t1 = parse("Bouldering @2026-06-04 21:00 @daily until 2026-09-20 except 2026-04-09");
-    let ics1 = t1.to_ics();
+    let ics1 = t1.to_ics().unwrap();
 
     assert!(
         ics1.contains("UNTIL=20260920T235959Z"),
@@ -444,7 +444,7 @@ fn test_rfc5545_until_and_exdate_type_alignment() {
     // 2. Task without time (offset-naive)
     // Here we simulate an incorrectly formatted RRULE (e.g., from an external client)
     let t2 = parse("Bouldering @2026-06-04 rec:FREQ=DAILY;UNTIL=20260920T150000Z");
-    let ics2 = t2.to_ics();
+    let ics2 = t2.to_ics().unwrap();
 
     assert!(
         ics2.contains("UNTIL=20260920") && !ics2.contains("UNTIL=20260920T"),

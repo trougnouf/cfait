@@ -1576,7 +1576,7 @@ impl CfaitMobile {
         if calendar_href.starts_with("local://") {
             let tasks = LocalStorage::load_for_href(self.ctx.as_ref(), &calendar_href)
                 .map_err(|e| MobileError::from(e.to_string()))?;
-            Ok(LocalStorage::to_ics_string(&tasks))
+            LocalStorage::to_ics_string(&tasks).map_err(MobileError::from)
         } else {
             let store = self.controller.store.blocking_lock();
             let tasks: Vec<Task> = store
@@ -1584,7 +1584,7 @@ impl CfaitMobile {
                 .get(&calendar_href)
                 .map(|m| m.values().cloned().collect())
                 .unwrap_or_default();
-            Ok(LocalStorage::to_ics_string(&tasks))
+            LocalStorage::to_ics_string(&tasks).map_err(MobileError::from)
         }
     }
 

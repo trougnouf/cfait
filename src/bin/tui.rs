@@ -642,7 +642,13 @@ async fn main() -> Result<()> {
                     }
                 }
             };
-            println!("{}", LocalStorage::to_ics_string(&tasks));
+            match LocalStorage::to_ics_string(&tasks) {
+                Ok(ics) => println!("{ics}"),
+                Err(e) => {
+                    eprintln!("export failed: {e}");
+                    std::process::exit(1);
+                }
+            }
             return Ok(());
         }
         "sync" => {

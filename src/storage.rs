@@ -309,11 +309,11 @@ impl LocalStorage {
         Ok(count)
     }
 
-    pub fn to_ics_string(tasks: &[Task]) -> String {
+    pub fn to_ics_string(tasks: &[Task]) -> Result<String, String> {
         let mut output =
             String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Cfait//Export//EN\r\n");
         for task in tasks {
-            let full_ics = IcsAdapter::to_ics(task);
+            let full_ics = IcsAdapter::to_ics(task)?;
             // Extract VTODO or VJOURNAL component depending on task type
             let (begin_marker, end_marker) = if task.is_journal {
                 ("BEGIN:VJOURNAL", "END:VJOURNAL")
@@ -330,7 +330,7 @@ impl LocalStorage {
             }
         }
         output.push_str("END:VCALENDAR");
-        output
+        Ok(output)
     }
 
     #[cfg(not(target_os = "android"))]

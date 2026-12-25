@@ -282,7 +282,7 @@ fn test_ics_roundtrip_with_max_duration() {
     original.estimated_duration = Some(30);
     original.estimated_duration_max = Some(60);
 
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     // Should contain standard DURATION (no due date) and X-CFAIT-ESTIMATED-DURATION-MAX
     assert!(
@@ -318,7 +318,7 @@ fn test_ics_roundtrip_without_max_duration() {
     original.estimated_duration = Some(30);
     original.estimated_duration_max = None;
 
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     // Should NOT contain X-CFAIT-ESTIMATED-DURATION-MAX
     assert!(
@@ -393,7 +393,7 @@ fn test_ics_roundtrip_with_max_and_due_date() {
         Utc.with_ymd_and_hms(2025, 2, 15, 14, 0, 0).unwrap(),
     ));
 
-    let ics = original.to_ics();
+    let ics = original.to_ics().unwrap();
 
     // Should contain X-ESTIMATED-DURATION (not DURATION) when due is present
     assert!(

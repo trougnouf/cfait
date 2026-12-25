@@ -94,7 +94,7 @@ fn is_manual_token_roundtrips_through_parser() {
 #[test]
 fn manual_sort_roundtrips_through_ics() {
     let parent = parent_task("p", "Plan the garden", true);
-    let ics = parent.to_ics();
+    let ics = parent.to_ics().unwrap();
     assert!(
         ics.contains("X-CFAIT-MANUAL-SORT:TRUE"),
         "manual flag must be stored: {ics}"
@@ -103,7 +103,7 @@ fn manual_sort_roundtrips_through_ics() {
     assert!(parsed.manual_sort);
 
     let c = child("c", "Water the tomatoes", "p", "V");
-    let ics = c.to_ics();
+    let ics = c.to_ics().unwrap();
     assert!(
         ics.contains("X-CFAIT-SORT-POSITION:V"),
         "position must be stored: {ics}"
@@ -113,9 +113,9 @@ fn manual_sort_roundtrips_through_ics() {
 
     // Neither property is emitted when the feature is off.
     let plain = parent_task("q", "Read a chapter", false);
-    assert!(!plain.to_ics().contains("X-CFAIT-MANUAL-SORT"));
+    assert!(!plain.to_ics().unwrap().contains("X-CFAIT-MANUAL-SORT"));
     let plain_c = child("r", "Feed the fish", "q", "");
-    assert!(!plain_c.to_ics().contains("X-CFAIT-SORT-POSITION"));
+    assert!(!plain_c.to_ics().unwrap().contains("X-CFAIT-SORT-POSITION"));
 }
 
 #[test]
