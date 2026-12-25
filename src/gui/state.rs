@@ -316,6 +316,9 @@ pub struct GuiApp {
     // Location coordinates dialog (opened from the Locations sidebar tab)
     pub location_coords_target: Option<String>,
     pub location_coords_input: String,
+    // Current-location dialog (this device's position pointer)
+    pub current_location_target: Option<String>,
+    pub current_location_input: String,
     pub scrollable_id: iced::widget::Id,
     pub sidebar_scrollable_id: iced::widget::Id,
 
@@ -889,6 +892,8 @@ impl Default for GuiApp {
             temp_color: iced::Color::WHITE,
             location_coords_target: None,
             location_coords_input: String::new(),
+            current_location_target: None,
+            current_location_input: String::new(),
             scrollable_id: iced::widget::Id::unique(),
             sidebar_scrollable_id: iced::widget::Id::unique(),
 

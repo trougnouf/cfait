@@ -77,6 +77,9 @@ pub enum InputMode {
     /// Editing the GPS coordinates of a named location; carries the
     /// location's full key (e.g. "home" or "home:garden").
     EditingLocationCoords(String),
+    /// Editing this device's current-location pointer (a place name or raw
+    /// coordinates); no payload — the input buffer holds the value.
+    EditingCurrentLocation,
     ActionMenu,
     ConfirmDeleteAll,
     Help(crate::help::HelpTab),
@@ -153,9 +156,13 @@ pub struct AppState {
     pub input_buffer: String,
     pub active_search_query: String, // Holds the committed search term
     pub cursor_position: usize,
-    /// Set when the location-coordinates prompt rejected the input; the
-    /// footer input title then shows the error in red until the user types.
-    pub location_coords_error: bool,
+    /// Set when a location prompt (coordinates or current location) rejected
+    /// the input; the footer input title then shows the error in red until
+    /// the user types.
+    pub prompt_error: bool,
+    /// This device's current-location pointer: a place name or canonical
+    /// `geo:lat,lon`. Per-device, never synced.
+    pub current_location: Option<String>,
     pub focused_task_uid: Option<String>,
     pub edit_scroll_offset: u16,
     pub edit_scroll_x: u16,
@@ -291,6 +298,7 @@ impl AppState {
             show_calendars_tab: config.show_calendars_tab,
             show_tags_tab: config.show_tags_tab,
             show_locations_tab: config.show_locations_tab,
+            current_location: config.current_location.clone(),
             show_goals_tab: config.show_goals_tab,
             show_journal_tab: config.show_journal_tab,
             goal_icon: GOAL_ICONS[fastrand::usize(..GOAL_ICONS.len())],
@@ -314,7 +322,7 @@ impl AppState {
 
             input_buffer: String::new(),
             active_search_query: String::new(),
-            location_coords_error: false,
+            prompt_error: false,
             cursor_position: 0,
             focused_task_uid: None,
             edit_scroll_offset: 0,

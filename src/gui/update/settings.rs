@@ -101,6 +101,36 @@ fn submit_location_coords(app: &mut GuiApp, name: &str, input: &str) -> Task<Mes
     flash_info_message(app, msg)
 }
 
+/// Applies the current-location dialog input: empty clears the pointer, raw
+/// coordinates are stored canonically as `geo:lat,lon`, a place name must
+/// match a known location, and the `here` keyword is recognized but
+/// unresolvable without GPS. Stored on the per-device config (excluded from
+/// the settings sync payload) via the core normalizer.
+fn submit_current_location(app: &mut GuiApp, input: &str) -> Task<Message> {
+    let input = input.trim();
+    if crate::model::parser::is_here_keyword(input) {
+        app.error_msg = Some(rust_i18n::t!("could_not_determine_location").to_string());
+        return Task::none();
+    }
+    let value = crate::model::normalize_current_location(input);
+    if let Some(v) = &value
+        && !v.starts_with("geo:")
+        && !app.cached_locations.iter().any(|l| l.full_key == *v)
+    {
+        app.error_msg = Some(rust_i18n::t!("current_location_invalid").to_string());
+        return Task::none();
+    }
+    app.core_config.current_location = value.clone();
+    save_config(app);
+    app.current_location_target = None;
+    app.current_location_input.clear();
+    let msg = match &value {
+        Some(v) => rust_i18n::t!("current_location_saved", name = v.as_str()).to_string(),
+        None => rust_i18n::t!("current_location_cleared").to_string(),
+    };
+    flash_info_message(app, msg)
+}
+
 /// Clear the goal editor form back to its defaults.
 fn reset_goal_inputs(app: &mut GuiApp) {
     app.editing_goal_key = None;
@@ -1411,6 +1441,31 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
         Message::CancelLocationCoords => {
             app.location_coords_target = None;
             app.location_coords_input.clear();
+            Task::none()
+        }
+        Message::OpenCurrentLocation(name) => {
+            // Pre-filled with the clicked place's name: saving immediately
+            // marks that place as this device's current location.
+            app.current_location_target = Some(name.clone());
+            app.current_location_input = name;
+            app.error_msg = None;
+            iced::widget::operation::focus(iced::widget::Id::new("current_location_input"))
+        }
+        Message::CurrentLocationInput(v) => {
+            app.current_location_input = v;
+            Task::none()
+        }
+        Message::SubmitCurrentLocation => {
+            let input = app.current_location_input.clone();
+            submit_current_location(app, &input)
+        }
+        Message::ClearCurrentLocation => {
+            app.current_location_input.clear();
+            submit_current_location(app, "")
+        }
+        Message::CancelCurrentLocation => {
+            app.current_location_target = None;
+            app.current_location_input.clear();
             Task::none()
         }
         Message::AddRemoteCalendar => {

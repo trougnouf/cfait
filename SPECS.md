@@ -177,6 +177,12 @@ Cfait natively supports rendering basic inline Markdown across task summaries, d
 *   **Marker Visibility:** Formatting markers (e.g., `**`, `~~`, `` ` ``) are hidden in read-only views (such as the task list, sidebar, and read-only details) to keep the text clean. The markers are preserved and highlighted in the raw text editors and inputs to ensure a seamless text-based editing experience.
 *   **Inline `data:` URI stripping:** Inline base64 images (e.g. `![alt](data:image/png;base64,...)`) in CalDAV `DESCRIPTION` properties are stripped at the model boundary (`from_ics`) and replaced with short `cfait-media://UUID` placeholders, so multi-MB blobs never enter UI state, editor buffers, or the text shaper. The original payloads are stored in a separate `inline_media` map and re-injected by `to_ics` for any placeholders that survive in the edited description. Editing text around a placeholder preserves the image; deleting the placeholder drops it. User-pasted `data:` URIs are also stripped at the `extract_markdown_tasks` entry point.
 
+### 2.6. Device Current Location
+Each desktop device (TUI/GUI) can know its own current position, stored as the per-device `current_location` config field — a location reference that is either a place name (`home`) or raw coordinates (stored canonically as `geo:lat,lon`). It is **never synced**: it is absent from `SyncableConfig`, so changing it neither enters the settings payload nor bumps `settings_updated_at` (same treatment as `local_url`; a device's position must not leak to other devices).
+*   **Resolution:** `resolve_current_position` maps the pointer to coordinates — raw coordinates win, otherwise the named place's alias coordinates (chains followed, like reminder resolution). Unset, unknown name, or a place without coordinates → position unknown, and consumers degrade gracefully.
+*   **Setting it:** from the Locations sidebar tab — TUI: `P` on the selected place opens a prompt pre-filled with that place's name (Enter marks it current; the input also accepts raw coordinates, and empty input clears); GUI: the green-dot button on each location row opens the same dialog. Place names are validated against known locations so a typo cannot silently leave an unresolvable pointer. The current place shows a green dot marker in the list (a raw-coordinates pointer matches no row). The `here` keyword is recognized but reported as unresolvable on desktop (no GPS); Android keeps using real GPS and does not use this pointer.
+*   **Consumers:** none yet beyond storage and the list marker; `geo:here` resolution on desktop, the nearby filter, and desktop location-reminder evaluation are the planned consumers.
+
 ---
 
 ## 3. Searching, Filtering, and Sorting
@@ -404,6 +410,7 @@ Daily notes and wiki pages are `VJOURNAL` components (see 1.2). They share a uni
     *   `o`: Open URL attached to the selected task.
     *   `Ctrl+O` (TUI): Open the wiki link or URL under the text cursor.
     *   `G` (TUI, Locations sidebar tab): Edit the selected location's coordinates — a prefilled input prompt accepting `lat, lon` (empty input clears). The GUI and Android offer the same from the Locations sidebar (marker button on each row; long-press on Android). All clients store the coordinates as the `geo:` value of the location's alias (see 2.3 and 4.7).
+    *   `P` (TUI, Locations sidebar tab): Set this device's current location (see 2.6) — a prompt pre-filled with the selected place's name; the input also accepts raw coordinates, and empty input clears. The GUI offers the same via the green-dot button on each location row.
 *   **App Actions:** 
     *   `/`: Focus search.
     *   `a`: Focus add task.

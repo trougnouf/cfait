@@ -628,6 +628,11 @@ pub fn get_shortcuts_help(is_gui: bool) -> Vec<HelpSection> {
             desc: rust_i18n::t!("help_shortcut_location_coords").to_string(),
             example: "".to_string(),
         });
+        edit_items.push(HelpItem {
+            keys: "P".to_string(),
+            desc: rust_i18n::t!("current_location_set").to_string(),
+            example: "".to_string(),
+        });
     }
 
     edit_items.extend([

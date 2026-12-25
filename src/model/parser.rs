@@ -2076,6 +2076,41 @@ pub fn is_here_keyword(input: &str) -> bool {
     t.eq_ignore_ascii_case("here") || t.eq_ignore_ascii_case("geo:here")
 }
 
+/// Resolves the device's current position from its `current_location`
+/// pointer: raw coordinates (`geo:lat,lon` or bare `lat,lon`) win,
+/// otherwise the named place's alias-defined coordinates (chains followed,
+/// like reminder resolution). None when unset, empty, or unresolvable.
+pub fn resolve_current_position(
+    current_location: Option<&str>,
+    aliases: &HashMap<String, Vec<String>>,
+) -> Option<(f64, f64)> {
+    let reference = current_location?.trim();
+    if reference.is_empty() {
+        return None;
+    }
+    parse_geo_coords(reference).or_else(|| {
+        location_coords_from_aliases(aliases)
+            .get(reference)
+            .copied()
+    })
+}
+
+/// Normalizes input for the device's current-location pointer: empty (or
+/// whitespace) clears it, raw coordinates are stored canonically as
+/// `geo:lat,lon`, and anything else is kept as a place name (the caller
+/// validates the name against known locations). The `here` keyword is not
+/// handled here: clients resolve or reject it before storing.
+pub fn normalize_current_location(input: &str) -> Option<String> {
+    let t = input.trim();
+    if t.is_empty() {
+        return None;
+    }
+    match parse_geo_coords(t) {
+        Some((lat, lon)) => Some(format!("geo:{},{}", lat, lon)),
+        None => Some(t.to_string()),
+    }
+}
+
 pub fn parse_amount_and_unit(
     first: &str,
     second: Option<&str>,
@@ -5331,5 +5366,82 @@ mod here_keyword_tests {
         assert!(!is_here_keyword("home"));
         assert!(!is_here_keyword("geo:50.1,4.2"));
         assert!(!is_here_keyword("where"));
+    }
+}
+
+#[cfg(test)]
+mod current_position_tests {
+    use super::*;
+
+    fn aliases() -> HashMap<String, Vec<String>> {
+        HashMap::from([
+            ("@@home".to_string(), vec!["geo:50.1953,4.5353".to_string()]),
+            // Chain: @@work -> @@office -> geo
+            ("@@work".to_string(), vec!["@@office".to_string()]),
+            ("@@office".to_string(), vec!["geo:50.8,4.3".to_string()]),
+            ("@@nogeo".to_string(), vec!["#tag".to_string()]),
+        ])
+    }
+
+    #[test]
+    fn resolve_named_place_and_chain() {
+        let a = aliases();
+        assert_eq!(
+            resolve_current_position(Some("home"), &a),
+            Some((50.1953, 4.5353))
+        );
+        assert_eq!(
+            resolve_current_position(Some("work"), &a),
+            Some((50.8, 4.3))
+        );
+    }
+
+    #[test]
+    fn resolve_raw_coordinates_win() {
+        let a = aliases();
+        assert_eq!(
+            resolve_current_position(Some("geo:51.0,5.0"), &a),
+            Some((51.0, 5.0))
+        );
+        assert_eq!(
+            resolve_current_position(Some("51.0, 5.0"), &a),
+            Some((51.0, 5.0))
+        );
+    }
+
+    #[test]
+    fn resolve_unknown_or_unset_is_none() {
+        let a = aliases();
+        assert_eq!(resolve_current_position(None, &a), None);
+        assert_eq!(resolve_current_position(Some(""), &a), None);
+        assert_eq!(resolve_current_position(Some("  "), &a), None);
+        assert_eq!(resolve_current_position(Some("nowhere"), &a), None);
+        assert_eq!(resolve_current_position(Some("nogeo"), &a), None);
+    }
+
+    #[test]
+    fn normalize_current_location_input() {
+        assert_eq!(normalize_current_location(""), None);
+        assert_eq!(normalize_current_location("   "), None);
+        assert_eq!(normalize_current_location("home"), Some("home".to_string()));
+        assert_eq!(
+            normalize_current_location("  home:kitchen  "),
+            Some("home:kitchen".to_string())
+        );
+        assert_eq!(
+            normalize_current_location("50.1953, 4.5353"),
+            Some("geo:50.1953,4.5353".to_string())
+        );
+        assert_eq!(
+            normalize_current_location("geo:50.1953,4.5353"),
+            Some("geo:50.1953,4.5353".to_string())
+        );
+        // Round-trip: a normalized pointer resolves back to the same position.
+        let a = aliases();
+        let stored = normalize_current_location("50.1953, 4.5353").unwrap();
+        assert_eq!(
+            resolve_current_position(Some(&stored), &a),
+            Some((50.1953, 4.5353))
+        );
     }
 }

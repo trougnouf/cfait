@@ -108,7 +108,7 @@ fn submit_location_coords(state: &mut AppState, name: &str, input: &str) {
     if crate::model::parser::is_here_keyword(input) {
         // The TUI has no GPS to resolve the keyword with (Android resolves
         // it to the current position); recognize it and say so honestly.
-        state.location_coords_error = true;
+        state.prompt_error = true;
         state.message = rust_i18n::t!("could_not_determine_location").to_string();
         return;
     }
@@ -120,19 +120,20 @@ fn submit_location_coords(state: &mut AppState, name: &str, input: &str) {
             None => {
                 // Keep the prompt open and flag the error so the footer
                 // input title shows it in red until the user types again.
-                state.location_coords_error = true;
+                state.prompt_error = true;
                 state.message = rust_i18n::t!("location_coords_invalid").to_string();
                 return;
             }
         }
     };
     if let Err(e) = crate::model::set_location_coords(&mut state.tag_aliases, name, coords) {
-        state.location_coords_error = true;
+        state.prompt_error = true;
         state.message = e;
         return;
     }
-    state.location_coords_error = false;
-    if let Ok(mut cfg) = Config::load(state.ctx.as_ref()) {
+    state.prompt_error = false;
+    {
+        let mut cfg = Config::load(state.ctx.as_ref()).unwrap_or_default();
         let old = cfg.clone();
         cfg.tag_aliases = state.tag_aliases.clone();
         cfg.update_sync_timestamp_if_changed(&old);
@@ -146,6 +147,45 @@ fn submit_location_coords(state: &mut AppState, name: &str, input: &str) {
         rust_i18n::t!("location_coords_cleared", name = name).to_string()
     };
     state.refresh_filtered_view();
+}
+
+/// Applies the current-location prompt input: empty clears the pointer, raw
+/// coordinates are stored canonically as `geo:lat,lon`, a place name must
+/// match a known location (so a typo cannot silently leave the device with
+/// an unresolvable position), and the `here` keyword is recognized but
+/// unresolvable without GPS. Persists the per-device config field, which is
+/// excluded from the settings sync payload.
+fn submit_current_location(state: &mut AppState, input: &str) {
+    let input = input.trim();
+    if crate::model::parser::is_here_keyword(input) {
+        state.prompt_error = true;
+        state.message = rust_i18n::t!("could_not_determine_location").to_string();
+        return;
+    }
+    let value = crate::model::normalize_current_location(input);
+    if let Some(v) = &value
+        && !v.starts_with("geo:")
+        && !state.cached_locations.iter().any(|l| l.full_key == *v)
+    {
+        state.prompt_error = true;
+        state.message = rust_i18n::t!("current_location_invalid").to_string();
+        return;
+    }
+    {
+        let mut cfg = Config::load(state.ctx.as_ref()).unwrap_or_default();
+        let old = cfg.clone();
+        cfg.current_location = value.clone();
+        cfg.update_sync_timestamp_if_changed(&old);
+        let _ = cfg.save(state.ctx.as_ref());
+    }
+    state.current_location = value.clone();
+    state.mode = InputMode::Normal;
+    state.reset_input();
+    state.prompt_error = false;
+    state.message = match &value {
+        Some(v) => rust_i18n::t!("current_location_saved", name = v.as_str()).to_string(),
+        None => rust_i18n::t!("current_location_cleared").to_string(),
+    };
 }
 
 /// Delete a journal page (task) and clear the editing pointer if it targeted it.
@@ -1451,6 +1491,7 @@ pub fn handle_app_event(state: &mut AppState, event: AppEvent, default_cal: &Opt
             state.hide_completed = cfg.hide_completed;
             state.hide_fully_completed_tags = cfg.hide_fully_completed_tags;
             state.hide_aliases_in_sidebar = cfg.hide_aliases_in_sidebar;
+            state.current_location = cfg.current_location.clone();
             state.show_inline_descriptions = cfg.show_inline_descriptions;
             state.dim_future_tasks = cfg.dim_future_tasks;
             state.sort_cutoff_days = cfg.sort_cutoff_days;
@@ -2812,15 +2853,38 @@ pub async fn handle_key_event(
             KeyCode::Esc => {
                 state.mode = InputMode::Normal;
                 state.reset_input();
-                state.location_coords_error = false;
+                state.prompt_error = false;
                 state.message = String::new();
             }
             KeyCode::Char(c) => {
-                state.location_coords_error = false;
+                state.prompt_error = false;
                 state.enter_char(c);
             }
             KeyCode::Backspace => {
-                state.location_coords_error = false;
+                state.prompt_error = false;
+                state.delete_char();
+            }
+            KeyCode::Left => state.move_cursor_left(),
+            KeyCode::Right => state.move_cursor_right(),
+            _ => {}
+        },
+        InputMode::EditingCurrentLocation => match key.code {
+            KeyCode::Enter => {
+                let input = state.input_buffer.clone();
+                submit_current_location(state, &input);
+            }
+            KeyCode::Esc => {
+                state.mode = InputMode::Normal;
+                state.reset_input();
+                state.prompt_error = false;
+                state.message = String::new();
+            }
+            KeyCode::Char(c) => {
+                state.prompt_error = false;
+                state.enter_char(c);
+            }
+            KeyCode::Backspace => {
+                state.prompt_error = false;
                 state.delete_char();
             }
             KeyCode::Left => state.move_cursor_left(),
@@ -3378,9 +3442,26 @@ pub async fn handle_key_event(
                             .map(|(lat, lon)| format!("{}, {}", lat, lon))
                             .unwrap_or_default();
                     state.cursor_position = state.input_buffer.chars().count();
-                    state.location_coords_error = false;
+                    state.prompt_error = false;
                     state.mode = InputMode::EditingLocationCoords(name);
                     state.message = rust_i18n::t!("location_coords_prompt").to_string();
+                }
+            }
+            // Set this device's current location (locations tab, sidebar
+            // focus). 'P' for position: the prompt is pre-filled with the
+            // selected place's name, so Enter marks it current; the input
+            // also accepts raw coordinates, and empty input clears.
+            KeyCode::Char('P') => {
+                if state.active_focus == Focus::Sidebar
+                    && state.sidebar_mode == SidebarMode::Locations
+                    && let Some(idx) = state.cal_state.selected()
+                    && let Some(item) = state.cached_locations.get(idx)
+                {
+                    state.input_buffer = item.full_key.clone();
+                    state.cursor_position = state.input_buffer.chars().count();
+                    state.prompt_error = false;
+                    state.mode = InputMode::EditingCurrentLocation;
+                    state.message = rust_i18n::t!("current_location_title").to_string();
                 }
             }
             KeyCode::Char('o') => {
@@ -4922,9 +5003,9 @@ mod tests {
         assert!(matches!(state.mode, InputMode::EditingLocationCoords(_)));
         assert!(!state.tag_aliases.contains_key("@@home"));
         // The error is flagged for the footer title, and typing clears it.
-        assert!(state.location_coords_error);
+        assert!(state.prompt_error);
         handle_key_event(key(KeyCode::Char('5'), KeyModifiers::NONE), &mut state, &tx).await;
-        assert!(!state.location_coords_error);
+        assert!(!state.prompt_error);
     }
 
     #[tokio::test]
@@ -4936,11 +5017,74 @@ mod tests {
         state.input_buffer = "here".to_string();
         handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
         assert!(matches!(state.mode, InputMode::EditingLocationCoords(_)));
-        assert!(state.location_coords_error);
+        assert!(state.prompt_error);
         assert!(!state.tag_aliases.contains_key("@@home"));
         assert_eq!(
             state.message,
             rust_i18n::t!("could_not_determine_location").to_string()
         );
+    }
+
+    #[tokio::test]
+    async fn current_location_key_opens_prefilled_prompt() {
+        let (mut state, tx) = location_coords_state();
+        handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::EditingCurrentLocation));
+        // Pre-filled with the selected place's name: Enter marks it current.
+        assert_eq!(state.input_buffer, "home");
+    }
+
+    #[tokio::test]
+    async fn current_location_submit_name_coords_and_clear() {
+        let (mut state, tx) = location_coords_state();
+
+        // Mark the garden shed as this device's current location.
+        handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::Normal));
+        assert_eq!(state.current_location.as_deref(), Some("home"));
+        // Persisted to the per-device config.
+        let cfg = Config::load(state.ctx.as_ref()).unwrap();
+        assert_eq!(cfg.current_location.as_deref(), Some("home"));
+
+        // Raw coordinates are stored canonically.
+        handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer = "50.1953, 4.5353".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert_eq!(
+            state.current_location.as_deref(),
+            Some("geo:50.1953,4.5353")
+        );
+
+        // Empty input clears the pointer.
+        handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer.clear();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert_eq!(state.current_location, None);
+        let cfg = Config::load(state.ctx.as_ref()).unwrap();
+        assert_eq!(cfg.current_location, None);
+    }
+
+    #[tokio::test]
+    async fn current_location_rejects_unknown_names_and_here() {
+        let (mut state, tx) = location_coords_state();
+
+        // A typo'd place name must not silently leave an unresolvable pointer.
+        handle_key_event(key(KeyCode::Char('P'), KeyModifiers::NONE), &mut state, &tx).await;
+        state.input_buffer = "hmoe".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(matches!(state.mode, InputMode::EditingCurrentLocation));
+        assert!(state.prompt_error);
+        assert_eq!(state.current_location, None);
+
+        // The here keyword is recognized but unresolvable without GPS.
+        state.input_buffer = "here".to_string();
+        handle_key_event(key(KeyCode::Enter, KeyModifiers::NONE), &mut state, &tx).await;
+        assert!(state.prompt_error);
+        assert_eq!(
+            state.message,
+            rust_i18n::t!("could_not_determine_location").to_string()
+        );
+        assert_eq!(state.current_location, None);
     }
 }

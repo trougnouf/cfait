@@ -1319,6 +1319,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                 app.location_coords_target = None;
                 app.location_coords_input.clear();
                 captured_action = true;
+            } else if app.current_location_target.is_some() {
+                app.current_location_target = None;
+                app.current_location_input.clear();
+                captured_action = true;
             } else if app.confirm_delete_all_open {
                 app.confirm_delete_all_open = false;
                 captured_action = true;

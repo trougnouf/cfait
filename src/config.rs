@@ -866,6 +866,13 @@ pub struct Config {
     /// reachable, so clients keep syncing on the LAN without a VPN tunnel.
     /// Never synced across devices.
     pub local_url: String,
+    /// This device's current location: a location reference, either a place
+    /// name (`home`, resolved through its alias coordinates) or raw
+    /// coordinates (`geo:50.1,4.2`). Used by `geo:here` on desktop, the
+    /// nearby filter, and desktop location-reminder evaluation.
+    /// Never synced across devices: each device has its own position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_location: Option<String>,
     pub username: String,
 
     #[serde(skip_serializing)]
@@ -1124,6 +1131,7 @@ impl Default for Config {
             data_dir: None,
             url: String::new(),
             local_url: String::new(),
+            current_location: None,
             username: String::new(),
             password: String::new(),
             password_command: None,
@@ -2721,5 +2729,48 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("timed out"));
+    }
+}
+
+#[cfg(test)]
+mod current_location_tests {
+    use super::*;
+
+    #[test]
+    fn current_location_is_per_device_and_never_synced() {
+        // Two devices with different current locations must produce identical
+        // syncable payloads: the pointer is device state, not user settings.
+        let mut a = Config::default();
+        let mut b = Config::default();
+        a.current_location = Some("home".to_string());
+        b.current_location = Some("geo:51.0,5.0".to_string());
+        assert_eq!(a.get_syncable(), b.get_syncable());
+
+        // Changing only the pointer must not bump the settings sync timestamp.
+        let old = a.clone();
+        a.current_location = Some("office".to_string());
+        a.update_sync_timestamp_if_changed(&old);
+        assert_eq!(a.settings_updated_at, old.settings_updated_at);
+    }
+
+    #[test]
+    fn current_location_roundtrips_through_toml() {
+        let ctx = std::sync::Arc::new(crate::context::TestContext::new());
+        let cfg = Config {
+            current_location: Some("home".to_string()),
+            ..Default::default()
+        };
+        cfg.save(ctx.as_ref()).expect("save");
+        Config::invalidate_cache();
+        let loaded = Config::load(ctx.as_ref()).expect("load");
+        assert_eq!(loaded.current_location, Some("home".to_string()));
+
+        // Clearing removes the key entirely.
+        let mut cfg = loaded;
+        cfg.current_location = None;
+        cfg.save(ctx.as_ref()).expect("save");
+        Config::invalidate_cache();
+        let loaded = Config::load(ctx.as_ref()).expect("load");
+        assert_eq!(loaded.current_location, None);
     }
 }

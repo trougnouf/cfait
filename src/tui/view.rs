@@ -547,6 +547,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     } else {
                         Span::raw("")
                     };
+                    // Green dot marks the place this device currently is at
+                    // (a raw-coordinates pointer matches no row).
+                    let current_span =
+                        if state.current_location.as_deref() == Some(item.full_key.as_str()) {
+                            Span::styled(" \u{25cf}", Style::default().fg(pal.success))
+                        } else {
+                            Span::raw("")
+                        };
                     let spans = vec![
                         Span::raw(indent),
                         Span::raw(selected),
@@ -554,6 +562,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                         Span::styled(" @@", Style::default().fg(pal.location)),
                         Span::raw(format!("{} ({})", item.display_name, item.count)),
                         coords_span,
+                        current_span,
                     ];
                     ListItem::new(Line::from(spans))
                 }));
@@ -2034,7 +2043,8 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
         | InputMode::AddingSession
         | InputMode::EditingSession(_, _)
         | InputMode::JumpingToDate
-        | InputMode::EditingLocationCoords(_) => {
+        | InputMode::EditingLocationCoords(_)
+        | InputMode::EditingCurrentLocation => {
             // Determine input title and color. If filters are the culprit, make search show red.
             let (mut title_str, prefix, color) = match state.mode {
                 InputMode::Searching => {
@@ -2082,13 +2092,24 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     // On rejected input the title itself carries the error
                     // (in red) — the status line is hidden while a prompt
                     // is open, so this is the only visible feedback.
-                    if state.location_coords_error {
+                    if state.prompt_error {
                         (format!(" {} ", state.message), "> ", pal.danger)
                     } else {
                         (
                             format!(" {} ", rust_i18n::t!("location_coords_title", name = name)),
                             "> ",
                             pal.location,
+                        )
+                    }
+                }
+                InputMode::EditingCurrentLocation => {
+                    if state.prompt_error {
+                        (format!(" {} ", state.message), "> ", pal.danger)
+                    } else {
+                        (
+                            format!(" {} ", rust_i18n::t!("current_location_title")),
+                            "> ",
+                            pal.success,
                         )
                     }
                 }

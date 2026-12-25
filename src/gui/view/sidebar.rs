@@ -246,6 +246,9 @@ fn build_aggregate_item_row<'a>(
     // Locations only: whether the location has coordinates set (shows the
     // coordinates button, highlighted when set). None for tags.
     has_coords: Option<bool>,
+    // Locations only: whether this place is the device's current location
+    // (shows the current-location button, highlighted when set).
+    is_current: Option<bool>,
 ) -> Element<'a, Message> {
     let key = &item.full_key;
     let count = item.count;
@@ -404,12 +407,35 @@ fn build_aggregate_item_row<'a>(
         Space::new().width(Length::Fixed(0.0)).into()
     };
 
+    let current_btn: Element<'_, Message> = if let Some(is_current) = is_current {
+        let color = if is_current {
+            Color::from_rgb(0.3, 0.8, 0.4)
+        } else {
+            Color::from_rgb(0.5, 0.5, 0.5)
+        };
+        let btn = button(text("\u{25cf}").size(14).color(color))
+            .style(button::text)
+            .padding(2)
+            .on_press(Message::OpenCurrentLocation(key.clone()));
+        tooltip(
+            btn,
+            text(rust_i18n::t!("current_location_set")).size(12),
+            tooltip::Position::Left,
+        )
+        .style(tooltip_style)
+        .delay(Duration::from_millis(700))
+        .into()
+    } else {
+        Space::new().width(Length::Fixed(0.0)).into()
+    };
+
     let item_row = row![
         indent,
         icon_btn,
         label_btn,
         expand_btn,
         coords_btn,
+        current_btn,
         focus_tooltip
     ]
     .spacing(3)
@@ -625,6 +651,7 @@ pub fn view_sidebar_categories(app: &GuiApp) -> Element<'_, Message> {
                         false,
                         prefix,
                         None,
+                        None,
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -705,6 +732,7 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
                         true,
                         None,
                         Some(coords.contains_key(loc.as_str())),
+                        Some(app.core_config.current_location.as_deref() == Some(loc.as_str())),
                     )
                 })
                 .collect::<Vec<_>>(),
