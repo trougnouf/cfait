@@ -3,6 +3,7 @@
 // Entry point and main loop for the TUI application.
 pub mod action;
 pub mod handlers;
+pub mod images;
 pub mod network;
 pub mod palette;
 pub mod state;
@@ -282,6 +283,9 @@ pub async fn run(ctx: Arc<dyn AppContext>) -> Result<()> {
 
     // --- 3. STATE INIT ---
     let mut app_state = AppState::new_with_ctx(ctx.clone());
+    // Probe the graphics protocol and font size once (after entering the
+    // alternate screen, before terminal events are read).
+    app_state.image_cache = crate::tui::images::ImageCache::detect();
     app_state.hide_completed = hide_completed;
     app_state.strikethrough_completed = cfg.strikethrough_completed;
     app_state.dim_future_tasks = cfg.dim_future_tasks;

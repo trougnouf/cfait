@@ -496,6 +496,12 @@ pub fn get_syntax_help() -> Vec<HelpSection> {
                     desc: rust_i18n::t!("help_md_inherit_desc").to_string(),
                     example: "".to_string(),
                 },
+                HelpItem {
+                    keys: "![alt](cfait-media://UUID)".to_string(),
+                    desc: rust_i18n::t!("help_md_image_desc").to_string(),
+                    example: "![diagram](cfait-media://2f1c…) / ![shot](~/…/cfait/media/shot.png)"
+                        .to_string(),
+                },
             ],
         },
     ];
