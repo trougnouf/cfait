@@ -292,6 +292,37 @@ fn test_reminder_syntax_highlighting_with_space() {
 }
 
 #[test]
+fn test_reminder_syntax_highlighting_compound_duration() {
+    // Compound durations sum into one reminder when parsed; the highlighted
+    // span must cover them whole so clients can list and remove them whole.
+    for (input, expected) in [
+        ("Pizza rem:in 2h 20m", "rem:in 2h 20m"),
+        ("Pizza rem:2h 30m", "rem:2h 30m"),
+        ("Pizza rem: 2h 30m", "rem: 2h 30m"),
+        ("Pizza rem:in 2h30m", "rem:in 2h30m"),
+        ("Pizza rem:in 2 hours", "rem:in 2 hours"),
+    ] {
+        let tokens = tokenize_smart_input(input, false);
+        let t = tokens
+            .iter()
+            .find(|t| t.kind == SyntaxType::Reminder)
+            .unwrap_or_else(|| panic!("no Reminder token for {input:?}"));
+        assert_eq!(&input[t.start..t.end], expected, "span for {input:?}");
+    }
+}
+
+#[test]
+fn test_reminder_syntax_highlighting_duration_stops_at_other_words() {
+    let input = "Pizza rem:2h 30m with basil";
+    let tokens = tokenize_smart_input(input, false);
+    let t = tokens
+        .iter()
+        .find(|t| t.kind == SyntaxType::Reminder)
+        .expect("no Reminder token");
+    assert_eq!(&input[t.start..t.end], "rem:2h 30m");
+}
+
+#[test]
 fn test_reminder_syntax_highlighting_time_only() {
     // Test rem:today (just time)
     let input = "call rem:14:30";

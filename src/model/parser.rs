@@ -1358,6 +1358,30 @@ pub fn tokenize_smart_input(input: &str, is_search_query: bool) -> Vec<SyntaxTok
                 (start_idx..words.len()).find(|&idx| !words[idx].2.trim().is_empty())
             };
 
+            // Greedily consume consecutive duration tokens, mirroring how
+            // apply_smart_input sums `rem:in 2h 20m` / `rem:2h 30m` into one
+            // reminder, so the highlighted span covers the whole token
+            // instead of leaking the tail as plain text.
+            let consume_durations = |from: usize, words_consumed: &mut usize| {
+                let mut idx = from;
+                while idx < words.len() {
+                    let cur = words[idx].2.as_str();
+                    let next = words.get(idx + 1).map(|w| w.2.as_str());
+                    if parse_duration_with_lex(cur, lex).is_some() {
+                        *words_consumed = idx - i + 1;
+                        idx += 1;
+                    } else if let Some((_, _, extra)) =
+                        parse_amount_and_unit_with_lex(cur, next, false, lex)
+                    {
+                        let last = idx + extra;
+                        *words_consumed = last - i + 1;
+                        idx = last + 1;
+                    } else {
+                        break;
+                    }
+                }
+            };
+
             let clean_val_lower = clean_val.to_lowercase();
             let is_in = lex.exact.get(&clean_val_lower) == Some(&ExactToken::In);
             let is_next = lex.exact.get(&clean_val_lower) == Some(&ExactToken::Next);
@@ -1377,20 +1401,7 @@ pub fn tokenize_smart_input(input: &str, is_search_query: bool) -> Vec<SyntaxTok
                 }
 
                 if let Some(next_idx) = find_next_token(i + words_consumed + offset) {
-                    let next_token_str = words[next_idx].2.as_str();
-                    let next_next_idx = find_next_token(next_idx + 1);
-                    let next_next = next_next_idx.map(|idx| words[idx].2.as_str());
-
-                    if let Some((_, _, consumed)) =
-                        parse_amount_and_unit_with_lex(next_token_str, next_next, false, lex)
-                    {
-                        let last_idx = if consumed > 0 {
-                            next_next_idx.unwrap_or(next_idx)
-                        } else {
-                            next_idx
-                        };
-                        words_consumed = last_idx - i + 1;
-                    }
+                    consume_durations(next_idx, &mut words_consumed);
                 }
             } else if is_next
                 || (clean_val.is_empty()
@@ -1420,6 +1431,10 @@ pub fn tokenize_smart_input(input: &str, is_search_query: bool) -> Vec<SyntaxTok
                         }
                     }
                 }
+            } else if !clean_val.is_empty() && parse_duration_with_lex(clean_val, lex).is_some() {
+                // Bare duration (`rem:2h 30m`): consume following duration
+                // tokens like apply_smart_input sums them.
+                consume_durations(i + words_consumed, &mut words_consumed);
             } else if !clean_val.is_empty()
                 && (parse_smart_date_with_lex(clean_val, lex).is_some()
                     || parse_next_date_with_lex(clean_val, lex).is_some())
@@ -1442,9 +1457,10 @@ pub fn tokenize_smart_input(input: &str, is_search_query: bool) -> Vec<SyntaxTok
                     {
                         words_consumed = time_idx - i + 1;
                     }
-                } else if parse_duration_with_lex(next_word, lex).is_some()
-                    || is_time_format(next_word)
-                {
+                } else if parse_duration_with_lex(next_word, lex).is_some() {
+                    words_consumed = next_idx - i + 1;
+                    consume_durations(next_idx + 1, &mut words_consumed);
+                } else if is_time_format(next_word) {
                     words_consumed = next_idx - i + 1;
                 }
             }
