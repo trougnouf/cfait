@@ -210,6 +210,15 @@ impl AggregateKind {
             Self::Location => Message::LocationToggled(s),
         }
     }
+    /// The left icon's action: tags toggle the filter like the label does;
+    /// locations open the coordinates dialog (the icon doubles as the
+    /// coordinates control — pin when unset, map icon when set).
+    fn on_icon(self, s: String) -> Message {
+        match self {
+            Self::Tag => Message::CategoryToggled(s),
+            Self::Location => Message::OpenLocationCoords(s),
+        }
+    }
     fn on_focus(self, s: String) -> Message {
         match self {
             Self::Tag => Message::FocusTag(s),
@@ -243,8 +252,10 @@ fn build_aggregate_item_row<'a>(
     icon_size: f32,
     uncolored_icon: bool,
     prefix: Option<&'static str>,
-    // Locations only: whether the location has coordinates set (shows the
-    // coordinates button, highlighted when set). None for tags.
+    // Locations only: whether the location has coordinates set. Drives the
+    // left icon (map icon when set, pin otherwise — the icon opens the
+    // coordinates dialog) and whether the current-location button shows.
+    // None for tags.
     has_coords: Option<bool>,
     // Locations only: whether this place is the device's current location
     // (shows the current-location button, highlighted when set).
@@ -258,8 +269,12 @@ fn build_aggregate_item_row<'a>(
     let (r, g, b) = color_utils::generate_tag_color(key, is_dark);
     let item_color = Color::from_rgb(r, g, b);
 
+    // Locations show a map icon once coordinates are set (the pin otherwise);
+    // the icon doubles as the coordinates control.
     let icon_char = if is_selected {
         icon_selected
+    } else if matches!(kind, AggregateKind::Location) && has_coords == Some(true) {
+        icon::MAP_LOCATION_DOT
     } else {
         icon_unselected
     };
@@ -267,13 +282,15 @@ fn build_aggregate_item_row<'a>(
     let icon_btn = if uncolored_icon {
         let icon_color = if is_selected {
             Color::from_rgb(1.0, 0.6, 0.0)
+        } else if has_coords == Some(true) {
+            Color::from_rgb(0.3, 0.7, 1.0)
         } else {
             Color::from_rgb(0.5, 0.5, 0.5)
         };
         button(icon::icon(icon_char).size(icon_size).color(icon_color))
             .style(button::text)
             .padding(2)
-            .on_press(kind.on_toggle(key.clone()))
+            .on_press(kind.on_icon(key.clone()))
     } else {
         let icon_content = icon::icon(icon_char).size(icon_size);
         button(icon_content)
@@ -293,7 +310,26 @@ fn build_aggregate_item_row<'a>(
                 }
             })
             .padding(2)
-            .on_press(kind.on_toggle(key.clone()))
+            .on_press(kind.on_icon(key.clone()))
+    };
+
+    // Locations get a tooltip explaining the icon's coordinates action.
+    let icon_btn: Element<'_, Message> = if matches!(kind, AggregateKind::Location) {
+        let coords_tip = if has_coords == Some(true) {
+            rust_i18n::t!("location_coords_edit").to_string()
+        } else {
+            rust_i18n::t!("location_coords_set").to_string()
+        };
+        tooltip(
+            icon_btn,
+            text(coords_tip).size(12),
+            tooltip::Position::Right,
+        )
+        .style(tooltip_style)
+        .delay(Duration::from_millis(700))
+        .into()
+    } else {
+        icon_btn.into()
     };
 
     let label_content: Element<'_, Message> = if let Some(prefix) = prefix {
@@ -385,28 +421,6 @@ fn build_aggregate_item_row<'a>(
 
     let indent = Space::new().width(Length::Fixed(item.depth as f32 * 15.0));
 
-    let coords_btn: Element<'_, Message> = if let Some(has) = has_coords {
-        let color = if has {
-            Color::from_rgb(0.3, 0.7, 1.0)
-        } else {
-            Color::from_rgb(0.5, 0.5, 0.5)
-        };
-        let btn = button(icon::icon(icon::MAP_LOCATION_DOT).size(14).color(color))
-            .style(button::text)
-            .padding(2)
-            .on_press(Message::OpenLocationCoords(key.clone()));
-        tooltip(
-            btn,
-            text(rust_i18n::t!("location_coords_set")).size(12),
-            tooltip::Position::Left,
-        )
-        .style(tooltip_style)
-        .delay(Duration::from_millis(700))
-        .into()
-    } else {
-        Space::new().width(Length::Fixed(0.0)).into()
-    };
-
     let current_btn: Element<'_, Message> = if let Some(is_current) = is_current {
         let color = if is_current {
             Color::from_rgb(0.3, 0.8, 0.4)
@@ -434,7 +448,6 @@ fn build_aggregate_item_row<'a>(
         icon_btn,
         label_btn,
         expand_btn,
-        coords_btn,
         current_btn,
         focus_tooltip
     ]
@@ -690,20 +703,48 @@ pub fn view_sidebar_locations(app: &GuiApp) -> Element<'_, Message> {
     // One always-available entry point for the current-location dialog
     // (raw coordinates, clearing, editing) — per-row buttons only appear on
     // places that have coordinates, where marking "I am here" applies.
+    // The header button doubles as a state indicator: it shows the pointer
+    // value when set, an action label otherwise.
     let pointer_set = app.core_config.current_location.is_some();
-    let current_btn = button(text("\u{25cf}").size(14).color(if pointer_set {
+    let pointer_label = match app.core_config.current_location.as_deref() {
+        Some(v) => {
+            let mut s: String = v.chars().take(18).collect();
+            if v.chars().count() > 18 {
+                s.push('…');
+            }
+            s
+        }
+        None => rust_i18n::t!("current_location_cta").to_string(),
+    };
+    let pointer_color = if pointer_set {
         Color::from_rgb(0.3, 0.8, 0.4)
     } else {
         Color::from_rgb(0.5, 0.5, 0.5)
-    }))
+    };
+    let current_btn = button(
+        row![
+            text("\u{25cf}").size(10).color(pointer_color),
+            text(pointer_label).size(12).color(if pointer_set {
+                pointer_color
+            } else {
+                Color::from_rgb(0.7, 0.7, 0.7)
+            }),
+        ]
+        .spacing(5)
+        .align_y(iced::Alignment::Center),
+    )
     .style(button::text)
     .padding(2)
     .on_press(Message::OpenCurrentLocation(
         app.core_config.current_location.clone().unwrap_or_default(),
     ));
+    let current_tooltip_text = match app.core_config.current_location.as_deref() {
+        Some(v) => format!("{}: {}", rust_i18n::t!("current_location_title"), v),
+        None => rust_i18n::t!("current_location_title").to_string(),
+    };
     let current_tooltip = tooltip(
         current_btn,
-        text(rust_i18n::t!("current_location_set")).size(12),
+        text(current_tooltip_text).size(12),
         tooltip::Position::Top,
     )
     .style(tooltip_style)

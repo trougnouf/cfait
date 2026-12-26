@@ -1383,17 +1383,49 @@ pub fn root_view(app: &GuiApp) -> Element<'_, Message> {
             );
         }
 
-        let modal_content = column![
+        let mut modal_content = column![
             icon_header,
             title,
             Space::new().height(Length::Fixed(10.0)),
             input,
-            hint,
-            Space::new().height(Length::Fixed(15.0)),
-            controls
         ]
         .spacing(5)
         .align_x(iced::Alignment::Center);
+
+        // Autocomplete: suggest known places with coordinates whose name
+        // contains the input (accent-insensitive), excluding an exact match.
+        if !input_trimmed.is_empty() {
+            let folded_input = crate::model::matcher::fold_accents(input_trimmed);
+            let suggestions: Vec<&String> = app
+                .cached_locations
+                .iter()
+                .map(|l| &l.full_key)
+                .filter(|k| {
+                    coords.contains_key(k.as_str()) && {
+                        let folded = crate::model::matcher::fold_accents(k);
+                        folded != folded_input && folded.contains(&folded_input)
+                    }
+                })
+                .take(5)
+                .collect();
+            if !suggestions.is_empty() {
+                let mut sugg_col = column![].spacing(2);
+                for s in suggestions {
+                    sugg_col = sugg_col.push(
+                        button(text(s.clone()).size(12))
+                            .style(iced::widget::button::secondary)
+                            .padding([4, 10])
+                            .on_press(Message::CurrentLocationInput(s.clone())),
+                    );
+                }
+                modal_content = modal_content.push(sugg_col);
+            }
+        }
+
+        modal_content = modal_content
+            .push(hint)
+            .push(Space::new().height(Length::Fixed(15.0)))
+            .push(controls);
 
         let modal_card = container(modal_content)
             .padding(20)
