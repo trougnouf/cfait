@@ -14,47 +14,51 @@ pub fn version_string() -> String {
     }
 }
 
+/// Label for a relation section in `cfait view`. The shared locale keys wrap
+/// some labels in decorative square brackets meant for the TUI's markdown
+/// headings; plain-text terminal output drops them.
+fn plain_label(key: &str) -> String {
+    rust_i18n::t!(key).replace(['[', ']'], "")
+}
+
 /// Lines describing the tasks linked to `task`, for `cfait view`: its parent,
 /// the tasks it is blocked by, the ones it blocks, and relations in both
 /// directions. Each linked task is shown as `[x] <uid>  <summary>`, so its uid
 /// can be passed to another command. Returns no lines for an unlinked task.
 pub fn relation_lines(store: &crate::store::TaskStore, task: &crate::model::Task) -> Vec<String> {
-    let sections: [(_, Vec<String>); 5] = [
+    let resolve = |uids: &[String]| -> Vec<(String, String)> {
+        uids.iter()
+            .map(|uid| {
+                let summary = store
+                    .get_summary(uid)
+                    .unwrap_or_else(|| rust_i18n::t!("unknown_task").to_string());
+                (uid.clone(), summary)
+            })
+            .collect()
+    };
+    let parent: Vec<String> = task.parent_uid.iter().cloned().collect();
+    let sections: [(_, Vec<(String, String)>); 5] = [
+        (plain_label("parent"), resolve(&parent)),
+        (plain_label("blocked_by"), resolve(&task.dependencies)),
         (
-            rust_i18n::t!("parent"),
-            task.parent_uid.iter().cloned().collect(),
+            plain_label("blocking_label"),
+            store.get_tasks_blocking(&task.uid),
         ),
-        (rust_i18n::t!("blocked_by"), task.dependencies.clone()),
+        (plain_label("related_to_label"), resolve(&task.related_to)),
         (
-            rust_i18n::t!("blocking_label"),
-            store
-                .get_tasks_blocking(&task.uid)
-                .into_iter()
-                .map(|(uid, _)| uid)
-                .collect(),
-        ),
-        (rust_i18n::t!("related_to_label"), task.related_to.clone()),
-        (
-            rust_i18n::t!("related_from_label"),
-            store
-                .get_tasks_related_to(&task.uid)
-                .into_iter()
-                .map(|(uid, _)| uid)
-                .collect(),
+            plain_label("related_from_label"),
+            store.get_tasks_related_to(&task.uid),
         ),
     ];
 
     let mut lines = Vec::new();
-    for (label, uids) in sections {
-        if uids.is_empty() {
+    for (label, linked) in sections {
+        if linked.is_empty() {
             continue;
         }
-        lines.push(label.to_string());
-        for uid in uids {
+        lines.push(label);
+        for (uid, summary) in linked {
             let done = store.is_task_done(&uid).unwrap_or(false);
-            let summary = store
-                .get_summary(&uid)
-                .unwrap_or_else(|| rust_i18n::t!("unknown_task").to_string());
             lines.push(format!(
                 "  [{}] {}  {}",
                 if done { 'x' } else { ' ' },

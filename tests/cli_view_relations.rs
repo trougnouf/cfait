@@ -46,14 +46,14 @@ fn relation_lines_show_every_link_in_both_directions() {
         [
             "Parent:",
             "  [ ] parent  summary of parent",
-            "[Blocked by]:",
+            "Blocked by:",
             "  [x] blocker  summary of blocker",
             "  [ ] missing  Unknown task",
             "Blocking:",
             "  [ ] waiting  summary of waiting",
-            "[Related to]:",
+            "Related to:",
             "  [ ] target  summary of target",
-            "[Related from]:",
+            "Related from:",
             "  [ ] source  summary of source",
         ]
     );
