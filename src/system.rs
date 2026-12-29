@@ -397,6 +397,19 @@ impl keyring_core::api::CredentialApi for Oo7Cred {
                 })?;
 
             if let Some(item) = items.first() {
+                // Some Secret Service providers (e.g. KeePassXC) authorize
+                // access per item: it stays locked, even in an unlocked
+                // collection, until the client unlocks it explicitly, which
+                // triggers the confirmation prompt.
+                if let Err(e) = item.unlock().await {
+                    log::warn!(
+                        "Failed to unlock keyring item for {}/{}: {}",
+                        service,
+                        user,
+                        e
+                    );
+                }
+
                 let secret = item.secret().await.map_err(|e| {
                     keyring_core::Error::PlatformFailure(format!("oo7 secret: {}", e).into())
                 })?;
