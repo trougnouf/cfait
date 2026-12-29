@@ -1013,11 +1013,11 @@ pub fn view_sidebar_goals(app: &GuiApp) -> Element<'_, Message> {
 
 // --- JOURNAL SIDEBAR ---
 pub fn view_sidebar_journal(app: &GuiApp) -> Element<'_, Message> {
-    use chrono::{Datelike, Duration, Local, NaiveDate};
+    use chrono::{Duration, Local, NaiveDate};
 
     let today = Local::now().date_naive();
     let sel_date = app.journal_date;
-    let is_monday_first = app.first_day_of_week == crate::config::FirstDayOfWeek::Monday;
+    let sys = crate::model::calendar::calendar_system();
 
     let quick_jumps = row![
         button(icon::icon(icon::ARROW_LEFT).size(14))
@@ -1056,32 +1056,18 @@ pub fn view_sidebar_journal(app: &GuiApp) -> Element<'_, Message> {
     .spacing(4)
     .align_y(iced::Alignment::Center);
 
-    let year = sel_date.year();
-    let month = sel_date.month();
-    let first_day = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+    let (sys_y, sys_m, first_day) = crate::model::calendar::system_month_of(sel_date, sys);
 
-    let start_offset = if is_monday_first {
-        first_day.weekday().num_days_from_monday() as usize
-    } else {
-        first_day.weekday().num_days_from_sunday() as usize
-    };
+    let start_offset = crate::model::calendar::week_start_offset(first_day, app.first_day_of_week);
 
     let month_str = format!(
         "{} {}",
-        crate::model::display::local_month_name(first_day.month()),
-        first_day.year()
+        crate::model::display::local_month_name(sys, sys_m),
+        sys_y
     );
 
-    let prev_month_date = if month == 1 {
-        NaiveDate::from_ymd_opt(year - 1, 12, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(year, month - 1, 1).unwrap()
-    };
-    let next_month_date = if month == 12 {
-        NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap()
-    } else {
-        NaiveDate::from_ymd_opt(year, month + 1, 1).unwrap()
-    };
+    let prev_month_date = crate::model::calendar::shift_system_month(sel_date, sys, -1);
+    let next_month_date = crate::model::calendar::shift_system_month(sel_date, sys, 1);
 
     let cal_header = row![
         button(icon::icon(icon::ARROW_LEFT).size(12))
@@ -1113,9 +1099,9 @@ pub fn view_sidebar_journal(app: &GuiApp) -> Element<'_, Message> {
     ]
     .map(|d| d.chars().take(2).collect::<String>())
     .to_vec();
-    if !is_monday_first {
-        weekdays.rotate_right(1);
-    }
+    weekdays.rotate_left(crate::model::calendar::week_header_rotation(
+        app.first_day_of_week,
+    ));
     let mut weekdays_row = row![];
     for day in weekdays {
         weekdays_row = weekdays_row.push(
@@ -1132,11 +1118,7 @@ pub fn view_sidebar_journal(app: &GuiApp) -> Element<'_, Message> {
         current_row = current_row.push(Space::new().width(Length::Fill));
     }
 
-    let days_in_month = if month == 12 {
-        31
-    } else {
-        (NaiveDate::from_ymd_opt(year, month + 1, 1).unwrap() - Duration::days(1)).day()
-    };
+    let days_in_month = crate::model::calendar::days_in_month(sys, sys_y, sys_m);
 
     // Collect journal entry dates once per render instead of scanning each
     // calendar for every day of the month.
@@ -1176,7 +1158,7 @@ pub fn view_sidebar_journal(app: &GuiApp) -> Element<'_, Message> {
     }
 
     for d in 1..=days_in_month {
-        let date = NaiveDate::from_ymd_opt(year, month, d).unwrap();
+        let date = crate::model::calendar::from_system(sys_y, sys_m, d, sys).unwrap_or(sel_date);
         let is_selected = date == sel_date;
         let is_today = date == today;
 

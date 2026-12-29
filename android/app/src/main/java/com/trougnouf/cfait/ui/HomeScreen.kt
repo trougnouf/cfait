@@ -144,7 +144,7 @@ data class JournalCalendarData(
     val currentDay: Int,
     val startOffset: Int,
     val daysInMonth: Int,
-    val isMondayFirst: Boolean,
+    val weekStartIndex: Int,
     val todayDay: Int,
     val monthStr: String
 )
@@ -2311,12 +2311,15 @@ fun HomeScreen(
                                     cal.set(Calendar.DAY_OF_MONTH, 1)
                                     val firstDayOfWeekInt = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun, 2=Mon
 
-                                    val isMondayFirst = firstDayOfWeek == MobileFirstDayOfWeek.MONDAY
-                                    val startOffset = if (isMondayFirst) {
-                                        (firstDayOfWeekInt + 5) % 7
-                                    } else {
-                                        firstDayOfWeekInt - 1
+                                    // Week-start index in Mon=0..Sun=6 convention.
+                                    val weekStartIndex = when (firstDayOfWeek) {
+                                        MobileFirstDayOfWeek.MONDAY -> 0
+                                        MobileFirstDayOfWeek.SATURDAY -> 5
+                                        MobileFirstDayOfWeek.SUNDAY -> 6
                                     }
+                                    // Day-of-week index of the month's first day, Mon=0..Sun=6.
+                                    val firstDayIndex = (firstDayOfWeekInt + 5) % 7
+                                    val startOffset = (firstDayIndex - weekStartIndex + 7) % 7
 
                                     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
 
@@ -2326,7 +2329,7 @@ fun HomeScreen(
 
                                     val monthStr = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(parsedDate)
 
-                                    JournalCalendarData(parsedDate, currentDay, startOffset, daysInMonth, isMondayFirst, todayDay, monthStr)
+                                    JournalCalendarData(parsedDate, currentDay, startOffset, daysInMonth, weekStartIndex, todayDay, monthStr)
                                 }
                                 val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
 
@@ -2361,7 +2364,7 @@ fun HomeScreen(
                                     stringResource(R.string.cal_weekday_sa),
                                     stringResource(R.string.cal_weekday_su)
                                 )
-                                val weekDays = if (calData.isMondayFirst) weekDaysMondayFirst else listOf(weekDaysMondayFirst[6]) + weekDaysMondayFirst.take(6)
+                                val weekDays = weekDaysMondayFirst.drop(calData.weekStartIndex) + weekDaysMondayFirst.take(calData.weekStartIndex)
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                                     weekDays.forEach {
                                         Text(it, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)

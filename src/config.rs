@@ -50,6 +50,7 @@ pub enum FirstDayOfWeek {
     #[default]
     Monday,
     Sunday,
+    Saturday,
 }
 
 impl fmt::Display for FirstDayOfWeek {
@@ -57,6 +58,7 @@ impl fmt::Display for FirstDayOfWeek {
         match self {
             FirstDayOfWeek::Monday => write!(f, "{}", rust_i18n::t!("monday")),
             FirstDayOfWeek::Sunday => write!(f, "{}", rust_i18n::t!("sunday")),
+            FirstDayOfWeek::Saturday => write!(f, "{}", rust_i18n::t!("saturday")),
         }
     }
 }
@@ -602,6 +604,61 @@ impl std::str::FromStr for DateFormat {
     }
 }
 
+/// Which calendar system dates are displayed in and typed as. Storage and
+/// CalDAV sync always stay Gregorian (iCalendar); this only changes how
+/// dates are shown and parsed in the clients. Synced across devices like
+/// `date_format`.
+/// - `Gregorian`: the default, canonical iCalendar dates
+/// - `Jalali`: Solar Hijri (Iran, Afghanistan)
+/// - `Roc`: Republic of China / Minguo (Taiwan), year = Gregorian - 1911
+/// - `Buddhist`: Thai solar calendar, year = Gregorian + 543
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, EnumIter)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarSystem {
+    #[default]
+    Gregorian,
+    Jalali,
+    Roc,
+    Buddhist,
+}
+
+impl CalendarSystem {
+    /// Stable machine-readable name (matches the TOML representation).
+    pub fn name(&self) -> &'static str {
+        match self {
+            CalendarSystem::Gregorian => "gregorian",
+            CalendarSystem::Jalali => "jalali",
+            CalendarSystem::Roc => "roc",
+            CalendarSystem::Buddhist => "buddhist",
+        }
+    }
+}
+
+impl fmt::Display for CalendarSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let key = match self {
+            CalendarSystem::Gregorian => "calendar_system_gregorian",
+            CalendarSystem::Jalali => "calendar_system_jalali",
+            CalendarSystem::Roc => "calendar_system_roc",
+            CalendarSystem::Buddhist => "calendar_system_buddhist",
+        };
+        write!(f, "{}", rust_i18n::t!(key))
+    }
+}
+
+impl std::str::FromStr for CalendarSystem {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s.trim().to_lowercase().as_str() {
+            "gregorian" => CalendarSystem::Gregorian,
+            "jalali" => CalendarSystem::Jalali,
+            "roc" => CalendarSystem::Roc,
+            "buddhist" => CalendarSystem::Buddhist,
+            _ => return Err(()),
+        })
+    }
+}
+
 /// Controls the priority order of task sorting within the "urgent" bucket (rank 1-3).
 /// This determines which criterion (urgent priority, started status, or due soon) takes precedence.
 /// - `UrgentStartedDue`: Urgent tasks first, then started, then due soon
@@ -962,6 +1019,9 @@ pub struct Config {
     /// How typed dates are interpreted when creating/editing tasks.
     /// `Auto` follows the language; the other variants force an explicit order.
     pub date_format: DateFormat,
+    /// Which calendar system dates are displayed in and typed as.
+    /// Storage and sync always stay Gregorian; this is display/input only.
+    pub calendar_system: CalendarSystem,
     pub urgent_days_horizon: u32,
     pub urgent_priority_threshold: u8,
     pub default_priority: u8,
@@ -1123,6 +1183,8 @@ pub struct SyncableConfig {
     pub first_day_of_week: FirstDayOfWeek,
     #[serde(default)]
     pub date_format: DateFormat,
+    #[serde(default)]
+    pub calendar_system: CalendarSystem,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -1209,6 +1271,7 @@ impl Default for Config {
             sidebar_is_hidden: false,
             first_day_of_week: FirstDayOfWeek::default(),
             date_format: DateFormat::default(),
+            calendar_system: CalendarSystem::default(),
             description_editor: String::new(),
             log_level: LogLevel::Warn,
             expanded_tags: vec!["j:pages".to_string()],
@@ -1298,6 +1361,7 @@ impl Config {
             sort_collections_by_size: self.sort_collections_by_size,
             first_day_of_week: self.first_day_of_week,
             date_format: self.date_format,
+            calendar_system: self.calendar_system,
         }
     }
 
@@ -1354,6 +1418,7 @@ impl Config {
         self.sort_collections_by_size = sync.sort_collections_by_size;
         self.first_day_of_week = sync.first_day_of_week;
         self.date_format = sync.date_format;
+        self.calendar_system = sync.calendar_system;
     }
 
     pub fn update_sync_timestamp_if_changed(&mut self, old: &Config) {

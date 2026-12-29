@@ -236,23 +236,54 @@ impl DateType {
     }
 
     pub fn format_smart(&self) -> String {
+        self.format_smart_with(crate::model::calendar::calendar_system())
+    }
+
+    /// [`format_smart`] with an explicit calendar system (used by tests so
+    /// they never mutate the process-global setting).
+    pub fn format_smart_with(&self, sys: crate::config::CalendarSystem) -> String {
         use chrono::Timelike;
         match self {
-            DateType::AllDay(d) => d.format("%Y-%m-%d").to_string(),
+            DateType::AllDay(d) => crate::model::calendar::format_ymd(*d, sys),
             DateType::Specific(dt) => {
                 let local = dt.with_timezone(&Local);
                 if local.hour() == 0 && local.minute() == 0 && local.second() == 0 {
-                    local.format("%Y-%m-%d").to_string()
+                    crate::model::calendar::format_ymd(local.date_naive(), sys)
                 } else {
-                    local.format("%Y-%m-%d %H:%M").to_string()
+                    format!(
+                        "{} {}",
+                        crate::model::calendar::format_ymd(local.date_naive(), sys),
+                        local.format("%H:%M")
+                    )
                 }
             }
-            DateType::Month(y, m) => format!("{:04}-{:02}", y, m),
-            DateType::Year(y) => format!("{:04}", y),
+            // Fuzzy month/year dates are Gregorian-anchored and can't be
+            // represented in other systems; emit them with the `@g:` prefix
+            // so they still round-trip through the parser in any mode.
+            DateType::Month(y, m) => {
+                if sys == crate::config::CalendarSystem::Gregorian {
+                    format!("{:04}-{:02}", y, m)
+                } else {
+                    format!("g:{:04}-{:02}", y, m)
+                }
+            }
+            DateType::Year(y) => {
+                if sys == crate::config::CalendarSystem::Gregorian {
+                    format!("{:04}", y)
+                } else {
+                    format!("g:{:04}", y)
+                }
+            }
         }
     }
 
     pub fn format_display(&self) -> String {
+        self.format_display_with(crate::model::calendar::calendar_system())
+    }
+
+    /// [`format_display`] with an explicit calendar system (used by tests so
+    /// they never mutate the process-global setting).
+    pub fn format_display_with(&self, sys: crate::config::CalendarSystem) -> String {
         let now = Local::now().date_naive();
         let target_date = self.to_date_naive();
         let days_diff = (target_date - now).num_days();
@@ -277,9 +308,25 @@ impl DateType {
                 .to_string()
         } else {
             match self {
-                DateType::Month(y, m) => return format!("{:04}-{:02}", y, m),
-                DateType::Year(y) => return format!("{:04}", y),
-                _ => target_date.format("%Y-%m-%d").to_string(),
+                // Fuzzy month/year dates are Gregorian-anchored; under a
+                // non-Gregorian system they carry the same `g:` marker as
+                // serialization (format_smart_with), so a row never shows a
+                // bare Gregorian string that reads as a local-system date.
+                DateType::Month(y, m) => {
+                    return if sys == crate::config::CalendarSystem::Gregorian {
+                        format!("{:04}-{:02}", y, m)
+                    } else {
+                        format!("g:{:04}-{:02}", y, m)
+                    };
+                }
+                DateType::Year(y) => {
+                    return if sys == crate::config::CalendarSystem::Gregorian {
+                        format!("{:04}", y)
+                    } else {
+                        format!("g:{:04}", y)
+                    };
+                }
+                _ => crate::model::calendar::format_ymd(target_date, sys),
             }
         };
 

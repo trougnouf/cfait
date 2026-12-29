@@ -322,6 +322,7 @@ pub fn save_config(app: &mut GuiApp) -> Config {
     cfg.sort_tiebreak_recent = app.sort_tiebreak_recent;
     cfg.sort_preset = app.sort_preset;
     cfg.date_format = app.date_format;
+    cfg.calendar_system = app.calendar_system;
     cfg.ui_scale = app.ui_scale;
     cfg.show_priority_numbers = app.show_priority_numbers;
     cfg.tag_aliases = app.tag_aliases.clone();
@@ -444,6 +445,36 @@ pub fn flash_info_message(app: &mut GuiApp, msg: String) -> Task<Message> {
         },
         Message::DismissInfo,
     )
+}
+
+/// Close every open edit session and draft whose buffers were rendered or
+/// typed under the previous calendar system, so none of them can be saved
+/// (and misparsed) under a new one. Mirrors `Message::CancelEdit` plus the
+/// create-draft fields. The journal editor is handled separately by the
+/// caller: it is flushed under the old system and re-rendered under the new
+/// one. Returns true when anything was actually open.
+pub fn cancel_edit_sessions_for_calendar_change(app: &mut GuiApp) -> bool {
+    let had_sessions = app.editing_uid.is_some()
+        || app.editing_tree_uid.is_some()
+        || app.creating_with_desc
+        || app.creating_child_of.is_some()
+        || !app.new_task_title.is_empty()
+        || !app.input_value.text().is_empty()
+        || !app.description_value.text().is_empty();
+    app.input_history.clear();
+    app.desc_history.clear();
+    app.input_value = iced::widget::text_editor::Content::new();
+    app.description_value = iced::widget::text_editor::Content::new();
+    if let Some(uid) = app.editing_uid.take() {
+        crate::model::calendar::clear_inline_edit(&uid);
+    }
+    app.editing_tree_uid = None;
+    app.creating_child_of = None;
+    app.child_lock_active = false;
+    app.creating_with_desc = false;
+    app.new_task_title.clear();
+    app.editor_maximized = false;
+    had_sessions
 }
 
 /// Height of one line in the journal editor: the default text size (16)

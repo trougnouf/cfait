@@ -246,12 +246,16 @@ fun TaskRow(
 
                         NfIcon(done_icon, size = 10.sp, color = doneColor, lineHeight = 10.sp)
 
-                        val dateStr = remember(task.task.completedDateIso) {
-                            try {
-                                formatIsoToLocal(task.task.completedDateIso!!)
-                            } catch (e: Exception) {
-                                val safeIso = task.task.completedDateIso ?: ""
-                                if (safeIso.length >= 16) safeIso.substring(0, 16).replace("T", " ") else safeIso
+                        val dateStr = remember(task.task.completedDateDisplay, task.task.completedDateIso) {
+                            if (task.task.completedDateDisplay.isNotEmpty()) {
+                                task.task.completedDateDisplay
+                            } else {
+                                try {
+                                    formatIsoToLocal(task.task.completedDateIso!!)
+                                } catch (e: Exception) {
+                                    val safeIso = task.task.completedDateIso ?: ""
+                                    if (safeIso.length >= 16) safeIso.substring(0, 16).replace("T", " ") else safeIso
+                                }
                             }
                         }
                         Text(dateStr, fontSize = 10.sp, color = doneColor, lineHeight = 10.sp)

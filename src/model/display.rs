@@ -63,14 +63,41 @@ const MONTH_KEYS: &[&str] = &[
     "parser_months_dec",
 ];
 
-/// Localized full month name for a 1-12 month number ("September", "septembre").
-pub fn local_month_name(month: u32) -> String {
-    full_alias(MONTH_KEYS[(month.clamp(1, 12) - 1) as usize])
+/// Jalali (Solar Hijri) month display names, Farvardin through Esfand.
+/// ROC and Buddhist share the Gregorian month structure, so they use
+/// MONTH_KEYS; only Jalali has its own month names.
+const JALALI_MONTH_KEYS: &[&str] = &[
+    "calendar_month_jalali_1",
+    "calendar_month_jalali_2",
+    "calendar_month_jalali_3",
+    "calendar_month_jalali_4",
+    "calendar_month_jalali_5",
+    "calendar_month_jalali_6",
+    "calendar_month_jalali_7",
+    "calendar_month_jalali_8",
+    "calendar_month_jalali_9",
+    "calendar_month_jalali_10",
+    "calendar_month_jalali_11",
+    "calendar_month_jalali_12",
+];
+
+fn month_keys(sys: crate::config::CalendarSystem) -> &'static [&'static str] {
+    match sys {
+        crate::config::CalendarSystem::Jalali => JALALI_MONTH_KEYS,
+        _ => MONTH_KEYS,
+    }
 }
 
-/// Localized short month name for a 1-12 month number ("Sep", "sept").
-pub fn local_month_abbr(month: u32) -> String {
-    let raw = rust_i18n::t!(MONTH_KEYS[(month.clamp(1, 12) - 1) as usize]);
+/// Localized full month name for a 1-12 month number in the given calendar
+/// system ("September", "septembre", "Farvardin").
+pub fn local_month_name(sys: crate::config::CalendarSystem, month: u32) -> String {
+    full_alias(month_keys(sys)[(month.clamp(1, 12) - 1) as usize])
+}
+
+/// Localized short month name for a 1-12 month number in the given calendar
+/// system ("Sep", "sept", "Farvardin").
+pub fn local_month_abbr(sys: crate::config::CalendarSystem, month: u32) -> String {
+    let raw = rust_i18n::t!(month_keys(sys)[(month.clamp(1, 12) - 1) as usize]);
     let abbr = raw.split(',').next().unwrap_or("").trim();
     if abbr.is_empty() {
         format!("{:02}", month)
@@ -410,7 +437,14 @@ impl TaskDisplay for Task {
                     } else if local.date_naive() == now.date_naive() + Duration::days(1) {
                         s.push_str(&format!(" rem:tomorrow {}", local.format("%H:%M")));
                     } else {
-                        s.push_str(&format!(" rem:{}", local.format("%Y-%m-%d %H:%M")));
+                        s.push_str(&format!(
+                            " rem:{} {}",
+                            crate::model::calendar::format_ymd(
+                                local.date_naive(),
+                                crate::model::calendar::calendar_system()
+                            ),
+                            local.format("%H:%M")
+                        ));
                     }
                 }
                 AlarmTrigger::Location {
@@ -559,7 +593,10 @@ impl TaskDisplay for Task {
                 if s_loc.date_naive() == d_loc.date_naive() {
                     s.push_str(&format!(
                         " ^@{} {}-{}",
-                        s_loc.format("%Y-%m-%d"),
+                        crate::model::calendar::format_ymd(
+                            s_loc.date_naive(),
+                            crate::model::calendar::calendar_system()
+                        ),
                         s_loc.format("%H:%M"),
                         d_loc.format("%H:%M")
                     ));
@@ -583,7 +620,14 @@ impl TaskDisplay for Task {
         // Output completion date if present
         if let Some(comp) = self.completion_date() {
             let local = comp.with_timezone(&chrono::Local);
-            s.push_str(&format!(" done:{}", local.format("%Y-%m-%d %H:%M")));
+            s.push_str(&format!(
+                " done:{} {}",
+                crate::model::calendar::format_ymd(
+                    local.date_naive(),
+                    crate::model::calendar::calendar_system()
+                ),
+                local.format("%H:%M")
+            ));
         } else if let Some(pc) = self.percent_complete
             && pc > 0
         {
@@ -604,14 +648,28 @@ mod tests {
 
     #[test]
     fn local_month_names() {
-        assert_eq!(local_month_name(1), "January");
-        assert_eq!(local_month_name(9), "September");
-        assert_eq!(local_month_name(12), "December");
+        use crate::config::CalendarSystem;
+        let g = CalendarSystem::Gregorian;
+        assert_eq!(local_month_name(g, 1), "January");
+        assert_eq!(local_month_name(g, 9), "September");
+        assert_eq!(local_month_name(g, 12), "December");
         // Out-of-range months clamp instead of panicking.
-        assert_eq!(local_month_name(0), "January");
-        assert_eq!(local_month_name(13), "December");
-        assert_eq!(local_month_abbr(1), "Jan");
-        assert_eq!(local_month_abbr(9), "Sep");
+        assert_eq!(local_month_name(g, 0), "January");
+        assert_eq!(local_month_name(g, 13), "December");
+        assert_eq!(local_month_abbr(g, 1), "Jan");
+        assert_eq!(local_month_abbr(g, 9), "Sep");
+        // Jalali has its own month names; ROC/Buddhist share Gregorian's.
+        let j = CalendarSystem::Jalali;
+        assert_eq!(local_month_name(j, 1), "Farvardin");
+        assert_eq!(local_month_name(j, 12), "Esfand");
+        assert_eq!(
+            local_month_name(CalendarSystem::Roc, 1),
+            local_month_name(g, 1)
+        );
+        assert_eq!(
+            local_month_name(CalendarSystem::Buddhist, 1),
+            local_month_name(g, 1)
+        );
     }
 
     #[test]

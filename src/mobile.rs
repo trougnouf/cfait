@@ -6,6 +6,7 @@
 pub enum MobileFirstDayOfWeek {
     Monday,
     Sunday,
+    Saturday,
 }
 
 use crate::alarm_index::{AlarmIndex, AlarmIndexEntry};
@@ -241,6 +242,7 @@ pub struct MobileTaskSummary {
     pub is_allday_due: bool,
     pub is_due_today: bool,
     pub completed_date_iso: Option<String>,
+    pub completed_date_display: String,
     pub start_date_iso: Option<String>,
     pub is_allday_start: bool,
     pub is_future_start: bool,
@@ -291,6 +293,7 @@ impl MobileTaskSummary {
             is_allday_due: false,
             is_due_today: false,
             completed_date_iso: None,
+            completed_date_display: String::new(),
             start_date_iso: None,
             is_allday_start: false,
             is_future_start: false,
@@ -334,6 +337,7 @@ pub struct MobileTask {
     pub priority: u8,
     pub due_date_iso: Option<String>,
     pub completed_date_iso: Option<String>,
+    pub completed_date_display: String,
     pub is_allday_due: bool,
     pub start_date_iso: Option<String>,
     pub is_allday_start: bool,
@@ -376,7 +380,9 @@ pub struct MobileTask {
     pub has_extractable_subtasks: bool,
     pub is_permanent: bool,
     pub created_date_iso: Option<String>,
+    pub created_date_display: String,
     pub last_modified_date_iso: Option<String>,
+    pub last_modified_date_display: String,
 
     pub goal_progress_str: Option<String>,
     pub goal_target_str: Option<String>,
@@ -594,6 +600,7 @@ pub struct MobileConfig {
     pub sort_standard_by_priority: bool,
     pub sort_preset: String,
     pub date_format: String,
+    pub calendar_system: String,
     pub paused_sort_behavior: String,
     pub sort_tiebreak_recent: bool,
     pub urgent_days: u32,
@@ -1090,6 +1097,28 @@ fn populate_transient(t: &mut Task, store: &TaskStore, aliases: &HashMap<String,
     t.visible_locations = visible_locations;
 }
 
+/// Display string for a UTC timestamp in the active calendar system.
+/// Replaces Kotlin-side ISO formatting so all displayed dates follow
+/// `calendar_system`.
+fn format_datetime_display(d: chrono::DateTime<chrono::Utc>) -> String {
+    let local = d.with_timezone(&chrono::Local);
+    format!(
+        "{} {}",
+        crate::model::calendar::format_ymd(
+            local.date_naive(),
+            crate::model::calendar::calendar_system()
+        ),
+        local.format("%H:%M")
+    )
+}
+
+/// Display string for a completion timestamp in the active calendar system.
+fn completed_date_display(t: &Task) -> String {
+    t.completion_date()
+        .map(format_datetime_display)
+        .unwrap_or_default()
+}
+
 fn task_to_mobile(t: &Task, store: &TaskStore) -> MobileTask {
     let smart = t.to_smart_string();
     let status_str = format!("{:?}", t.status);
@@ -1203,6 +1232,7 @@ fn task_to_mobile(t: &Task, store: &TaskStore) -> MobileTask {
         priority: t.priority,
         due_date_iso: due_iso,
         completed_date_iso,
+        completed_date_display: completed_date_display(t),
         is_allday_due: due_allday,
         start_date_iso: start_iso,
         is_allday_start: start_allday,
@@ -1252,7 +1282,15 @@ fn task_to_mobile(t: &Task, store: &TaskStore) -> MobileTask {
         has_extractable_subtasks: t.has_extractable_subtasks(),
         is_permanent: t.permanent,
         created_date_iso,
+        created_date_display: t
+            .created_date()
+            .map(format_datetime_display)
+            .unwrap_or_default(),
         last_modified_date_iso,
+        last_modified_date_display: t
+            .last_modified_date()
+            .map(format_datetime_display)
+            .unwrap_or_default(),
         goal_progress_str,
         goal_target_str,
         goal_history,
@@ -1341,6 +1379,7 @@ fn task_to_summary(t: &Task, subtree_time: &HashMap<String, u64>) -> MobileTaskS
         is_allday_due: due_allday,
         is_due_today: t.is_due_today,
         completed_date_iso,
+        completed_date_display: completed_date_display(t),
         start_date_iso: start_iso,
         is_allday_start: start_allday,
         is_future_start: t.is_future_start,
@@ -1512,6 +1551,7 @@ impl CfaitMobile {
 
         let config = crate::config::Config::load(ctx.as_ref()).unwrap_or_default();
         crate::model::parser::set_configured_date_formats(config.date_format.chrono_formats());
+        crate::model::calendar::set_calendar_system(config.calendar_system);
         let session = crate::model::SessionState {
             expanded_tags: config.expanded_tags,
             expanded_locations: config.expanded_locations,
@@ -1761,6 +1801,7 @@ impl CfaitMobile {
             sort_standard_by_priority: c.sort_standard_by_priority,
             sort_preset: c.sort_preset.to_string(),
             date_format: c.date_format.name().to_string(),
+            calendar_system: c.calendar_system.name().to_string(),
             paused_sort_behavior: match c.paused_sort_behavior {
                 crate::config::PausedSortBehavior::Top => "top".to_string(),
                 crate::config::PausedSortBehavior::None => "none".to_string(),
@@ -1832,6 +1873,7 @@ impl CfaitMobile {
             first_day_of_week: match c.first_day_of_week {
                 crate::config::FirstDayOfWeek::Monday => MobileFirstDayOfWeek::Monday,
                 crate::config::FirstDayOfWeek::Sunday => MobileFirstDayOfWeek::Sunday,
+                crate::config::FirstDayOfWeek::Saturday => MobileFirstDayOfWeek::Saturday,
             },
         }
     }
@@ -1968,6 +2010,8 @@ impl CfaitMobile {
         c.sort_preset = config.sort_preset.parse().unwrap_or_default();
         c.date_format = config.date_format.parse().unwrap_or_default();
         crate::model::parser::set_configured_date_formats(c.date_format.chrono_formats());
+        c.calendar_system = config.calendar_system.parse().unwrap_or_default();
+        crate::model::calendar::set_calendar_system(c.calendar_system);
         c.urgent_days_horizon = config.urgent_days;
         c.urgent_priority_threshold = config.urgent_prio;
         c.default_priority = config.default_priority;
@@ -2031,7 +2075,18 @@ impl CfaitMobile {
         c.first_day_of_week = match config.first_day_of_week {
             MobileFirstDayOfWeek::Monday => crate::config::FirstDayOfWeek::Monday,
             MobileFirstDayOfWeek::Sunday => crate::config::FirstDayOfWeek::Sunday,
+            MobileFirstDayOfWeek::Saturday => crate::config::FirstDayOfWeek::Saturday,
         };
+        // Selecting Jalali defaults the week start to Saturday (the Jalali
+        // week start) while it is still the Monday default; a deliberate
+        // Monday choice is overridden once, visibly, and can be changed back
+        // in settings.
+        if c.calendar_system == crate::config::CalendarSystem::Jalali
+            && old_c.calendar_system != crate::config::CalendarSystem::Jalali
+            && c.first_day_of_week == crate::config::FirstDayOfWeek::Monday
+        {
+            c.first_day_of_week = crate::config::FirstDayOfWeek::Saturday;
+        }
 
         c.expanded_tags = config.expanded_tags;
         c.expanded_locations = config.expanded_locations;
@@ -2812,8 +2867,13 @@ impl CfaitMobile {
             // so hand it the serialized subtree (child shadows render
             // inline): a save then re-binds exactly what the user saw.
             let cals = load_all_calendar_entries(self.ctx.as_ref());
-            mobile.description =
-                crate::model::extractor::serialize_merged_description(&store, &uid, &cals);
+            mobile.description = crate::model::calendar::tag_edit_buffer(
+                crate::model::extractor::serialize_merged_description(&store, &uid, &cals),
+            );
+            // Calendar guard: the smart-string field is single-line, so it
+            // can't carry a marker; record the rendering system by uid
+            // instead (checked in update_task_smart).
+            crate::model::calendar::record_inline_edit(&uid);
             Some(mobile)
         } else {
             None
@@ -3267,7 +3327,10 @@ impl CfaitMobile {
         new_note.is_journal = true;
         new_note.calendar_href = target_href;
         new_note.dtstart = Some(crate::model::DateType::AllDay(nd));
-        new_note.summary = date_str;
+        // Storage stays Gregorian: callers pass a Gregorian %Y-%m-%d string;
+        // store the normalized form so the synced summary never carries
+        // display state (the displayed title is derived from the date).
+        new_note.summary = nd.format("%Y-%m-%d").to_string();
         let uid = new_note.uid.clone();
 
         self.controller
@@ -3655,6 +3718,9 @@ impl CfaitMobile {
         uid: String,
         smart_input: String,
     ) -> Result<(), MobileError> {
+        // Calendar guard: refuse the save when the calendar system changed
+        // since this edit session's buffer was rendered.
+        crate::model::calendar::check_inline_edit(&uid).map_err(MobileError::from)?;
         let config = Config::load(self.ctx.as_ref()).unwrap_or_default();
         let def_time = NaiveTime::parse_from_str(&config.default_reminder_time, "%H:%M").ok();
 
@@ -3698,6 +3764,9 @@ impl CfaitMobile {
             .await
             .map_err(MobileError::from)?;
         self.rebuild_alarm_index().await;
+        // The buffer just parsed successfully under the active system, so
+        // it is known-good under it going forward.
+        crate::model::calendar::record_inline_edit(&uid);
 
         Ok(())
     }
@@ -3707,6 +3776,11 @@ impl CfaitMobile {
         uid: String,
         description: String,
     ) -> Result<(), MobileError> {
+        // Calendar guard: refuse the save when the calendar system changed
+        // since this edit session's buffer was rendered (recorded in
+        // get_task_by_uid). Gregorian buffers carry no marker line, so the
+        // registry is what catches a mid-edit switch for them.
+        crate::model::calendar::check_inline_edit(&uid).map_err(MobileError::from)?;
         let config = crate::config::Config::load(self.ctx.as_ref()).unwrap_or_default();
         let def_time =
             chrono::NaiveTime::parse_from_str(&config.default_reminder_time, "%H:%M").ok();
@@ -3812,6 +3886,9 @@ impl CfaitMobile {
         uid: String,
         markdown: String,
     ) -> Result<(), MobileError> {
+        // Calendar guard: same as update_task_description — the buffer was
+        // rendered by get_task_by_uid, which recorded the system by uid.
+        crate::model::calendar::check_inline_edit(&uid).map_err(MobileError::from)?;
         let config = Config::load(self.ctx.as_ref()).unwrap_or_default();
         let def_time =
             chrono::NaiveTime::parse_from_str(&config.default_reminder_time, "%H:%M").ok();

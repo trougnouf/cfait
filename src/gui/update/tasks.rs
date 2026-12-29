@@ -749,7 +749,14 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     &task_uid,
                     &app.calendars,
                 );
-                app.description_value = text_editor::Content::with_text(&desc_md);
+                // Calendar guard: record the system this edit session was
+                // rendered under (inline input field) and mark the
+                // description buffer, so a mid-edit setting change aborts
+                // the save instead of misparsing dates.
+                crate::model::calendar::record_inline_edit(&task_uid);
+                app.description_value = text_editor::Content::with_text(
+                    &crate::model::calendar::tag_edit_buffer(desc_md),
+                );
 
                 app.input_history.clear();
                 app.desc_history.clear();
@@ -781,7 +788,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                         &app.calendars,
                         is_journal,
                     );
-                    app.description_value = text_editor::Content::with_text(&tree_md);
+                    app.description_value = text_editor::Content::with_text(
+                        &crate::model::calendar::tag_edit_buffer(tree_md),
+                    );
 
                     app.input_history.clear();
                     app.desc_history.clear();
@@ -813,7 +822,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
 
             app.input_value = text_editor::Content::new();
             app.description_value = text_editor::Content::new();
-            app.editing_uid = None;
+            if let Some(uid) = app.editing_uid.take() {
+                crate::model::calendar::clear_inline_edit(&uid);
+            }
             app.editing_tree_uid = None;
             app.creating_child_of = None;
             app.child_lock_active = false;
@@ -1295,7 +1306,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             {
                 app.input_value = text_editor::Content::new();
                 app.description_value = text_editor::Content::new();
-                app.editing_uid = None;
+                if let Some(uid) = app.editing_uid.take() {
+                    crate::model::calendar::clear_inline_edit(&uid);
+                }
                 app.editing_tree_uid = None;
                 app.creating_child_of = None;
                 app.creating_with_desc = false;
@@ -1340,7 +1353,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             {
                 app.input_value = text_editor::Content::new();
                 app.description_value = text_editor::Content::new();
-                app.editing_uid = None;
+                if let Some(uid) = app.editing_uid.take() {
+                    crate::model::calendar::clear_inline_edit(&uid);
+                }
                 app.editing_tree_uid = None;
                 app.creating_child_of = None;
                 app.child_lock_active = false;
@@ -1648,7 +1663,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     .with_timezone(&chrono::Local);
                 let prefill = format!(
                     "{} {}-{}",
-                    s_dt.format("%Y-%m-%d"),
+                    crate::model::calendar::format_ymd(
+                        s_dt.date_naive(),
+                        crate::model::calendar::calendar_system()
+                    ),
                     s_dt.format("%H:%M"),
                     e_dt.format("%H:%M")
                 );
@@ -1973,7 +1991,8 @@ fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
                 &app.calendars,
                 is_journal,
             );
-            app.description_value = text_editor::Content::with_text(&tree_md);
+            app.description_value =
+                text_editor::Content::with_text(&crate::model::calendar::tag_edit_buffer(tree_md));
         }
 
         refresh_filtered_tasks(app);
@@ -1987,6 +2006,12 @@ fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
 
         return Task::none();
     } else if let Some(edit_uid) = app.editing_uid.clone() {
+        // Calendar guard: refuse the save when the calendar system changed
+        // since this edit session's buffer was rendered.
+        if let Err(e) = crate::model::calendar::check_inline_edit(&edit_uid) {
+            app.error_msg = Some(e);
+            return Task::none();
+        }
         if let Some(task_ref) = app.store.get_task_ref(&edit_uid) {
             app.edit_generation = app.edit_generation.wrapping_add(1);
             let old_href = task_ref.calendar_href.clone();
@@ -2021,8 +2046,12 @@ fn handle_submit(app: &mut GuiApp, keep_editing: bool) -> Task<Message> {
                 app.description_value = text_editor::Content::new();
                 app.editing_uid = None;
                 app.editor_maximized = false;
+                crate::model::calendar::clear_inline_edit(&edit_uid);
             } else {
                 app.input_value = text_editor::Content::with_text(&clean_input);
+                // The buffer just parsed successfully under the active
+                // system, so it is known-good under it going forward.
+                crate::model::calendar::record_inline_edit(&edit_uid);
             }
             app.selected_uid = Some(task_copy.uid.clone());
 

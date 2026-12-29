@@ -4,6 +4,7 @@
 
 pub mod adapter;
 pub mod autocomplete;
+pub mod calendar;
 pub mod display;
 pub mod extractor;
 pub mod fractional;

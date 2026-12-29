@@ -172,6 +172,7 @@ pub struct GuiApp {
     pub sort_tiebreak_recent: bool,
     pub sort_preset: crate::config::SortPreset,
     pub date_format: crate::config::DateFormat,
+    pub calendar_system: crate::config::CalendarSystem,
     pub current_theme: AppTheme,
 
     // Store the resolved random theme for this session
@@ -786,6 +787,7 @@ impl Default for GuiApp {
             sort_tiebreak_recent: config.sort_tiebreak_recent,
             sort_preset: crate::config::SortPreset::default(),
             date_format: crate::config::DateFormat::default(),
+            calendar_system: crate::config::CalendarSystem::default(),
             ob_sort_days_input: "30".to_string(),
             current_theme: AppTheme::default(),
             resolved_random_theme,

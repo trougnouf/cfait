@@ -273,12 +273,9 @@ fn goal_progress_entry(
 
 /// Title line of the journal month calendar ("  < October 2026 >  ").
 fn journal_cal_title(date: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    let month_str = format!(
-        "{} {}",
-        crate::model::display::local_month_name(date.month()),
-        date.year()
-    );
+    let sys = crate::model::calendar::calendar_system();
+    let (y, m, _) = crate::model::calendar::to_system(date, sys);
+    let month_str = format!("{} {}", crate::model::display::local_month_name(sys, m), y);
     format!("  < {} >  ", month_str)
 }
 
@@ -334,10 +331,28 @@ fn sidebar_pane_block(
 
 pub fn draw(f: &mut Frame, state: &mut AppState) {
     let pal = &TuiPalette::from_theme(state.theme);
+    // Live warnings for smart input that won't parse as intended (e.g.
+    // fuzzy month/year dates rejected in a non-Gregorian calendar mode).
+    // Shown as an extra footer line while typing in a smart-input mode.
+    let smart_input_mode = matches!(
+        state.mode,
+        InputMode::Creating | InputMode::Editing | InputMode::Searching
+    );
+    let input_warnings = if smart_input_mode {
+        crate::model::parser::smart_input_warnings(&state.input_buffer)
+    } else if state.mode == InputMode::JumpingToDate {
+        crate::model::parser::single_date_input_warnings(&state.input_buffer)
+    } else {
+        Vec::new()
+    };
+
     let footer_height = if state.mode == InputMode::EditingDescription
         || matches!(state.mode, InputMode::EditingTree(_))
     {
         Constraint::Length(10)
+    } else if !input_warnings.is_empty() {
+        // Bordered block (2) + input line (1) + one line per warning.
+        Constraint::Length(3 + input_warnings.len() as u16)
     } else {
         Constraint::Length(3)
     };
@@ -580,9 +595,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             let mut cal_lines: Vec<Line> = Vec::new();
             let mut items: Vec<ListItem> = Vec::new();
             let date = state.journal_date;
-            use chrono::Datelike;
-
-            let is_monday_first = state.first_day_of_week == crate::config::FirstDayOfWeek::Monday;
+            let sys = crate::model::calendar::calendar_system();
 
             cal_lines.push(Line::from(vec![Span::styled(
                 journal_cal_title(date),
@@ -601,25 +614,15 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             ]
             .map(|d| d.chars().take(2).collect::<String>())
             .to_vec();
-            if !is_monday_first {
-                weekdays.rotate_right(1);
-            }
+            weekdays.rotate_left(crate::model::calendar::week_header_rotation(
+                state.first_day_of_week,
+            ));
             cal_lines.push(Line::from(format!(" {}", weekdays.join(" "))));
 
-            let first_day = chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap();
-            let start_offset = if is_monday_first {
-                first_day.weekday().num_days_from_monday() as usize
-            } else {
-                first_day.weekday().num_days_from_sunday() as usize
-            };
-
-            let days_in_month = if date.month() == 12 {
-                31
-            } else {
-                (chrono::NaiveDate::from_ymd_opt(date.year(), date.month() + 1, 1).unwrap()
-                    - chrono::Duration::days(1))
-                .day()
-            };
+            let (sys_y, sys_m, first_day) = crate::model::calendar::system_month_of(date, sys);
+            let start_offset =
+                crate::model::calendar::week_start_offset(first_day, state.first_day_of_week);
+            let days_in_month = crate::model::calendar::days_in_month(sys, sys_y, sys_m);
 
             let mut current_spans = vec![];
             for _ in 0..start_offset {
@@ -662,7 +665,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
             for d in 1..=days_in_month {
                 let current_date =
-                    chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), d).unwrap();
+                    crate::model::calendar::from_system(sys_y, sys_m, d, sys).unwrap_or(date);
                 let is_selected = current_date == date;
                 let is_today = current_date == today;
 
@@ -864,21 +867,11 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
 
     if let Some(cal_p) = calendar_paragraph {
         let date = state.journal_date;
-        use chrono::Datelike;
-        let first_day = chrono::NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap();
-        let is_monday_first = state.first_day_of_week == crate::config::FirstDayOfWeek::Monday;
-        let start_offset = if is_monday_first {
-            first_day.weekday().num_days_from_monday() as usize
-        } else {
-            first_day.weekday().num_days_from_sunday() as usize
-        };
-        let days_in_month = if date.month() == 12 {
-            31
-        } else {
-            (chrono::NaiveDate::from_ymd_opt(date.year(), date.month() + 1, 1).unwrap()
-                - chrono::Duration::days(1))
-            .day()
-        };
+        let sys = crate::model::calendar::calendar_system();
+        let (sys_y, sys_m, first_day) = crate::model::calendar::system_month_of(date, sys);
+        let start_offset =
+            crate::model::calendar::week_start_offset(first_day, state.first_day_of_week);
+        let days_in_month = crate::model::calendar::days_in_month(sys, sys_y, sys_m);
         let rows = (days_in_month as usize + start_offset).div_ceil(7) as u16;
         let cal_height = 2 + rows;
 
@@ -977,17 +970,28 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 rust_i18n::t!("journal_no_notes_tui", name = target_name).to_string()
             };
             let media = entry.map(|e| &e.inline_media);
+            let journal_date_str = crate::model::calendar::format_ymd(
+                state.journal_date,
+                crate::model::calendar::calendar_system(),
+            );
             // A day's entry titled with something other than the date shows
             // that title in the header, like a page header shows its summary.
+            // Daily-note summaries are stored as the Gregorian date string,
+            // so the comparison is system-independent and the displayed date
+            // above follows the active system.
+            let gregorian_date_str = crate::model::calendar::format_ymd(
+                state.journal_date,
+                crate::config::CalendarSystem::Gregorian,
+            );
             let title = if let Some(e) = entry
                 && !e.summary.is_empty()
-                && e.summary != state.journal_date.format("%Y-%m-%d").to_string()
+                && e.summary != gregorian_date_str
             {
                 format!(
                     " {} {} ({}) — {} ",
                     state.journal_icon,
                     rust_i18n::t!("journal"),
-                    state.journal_date.format("%Y-%m-%d"),
+                    journal_date_str,
                     e.summary
                 )
             } else {
@@ -995,7 +999,7 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     " {} {} ({}) ",
                     state.journal_icon,
                     rust_i18n::t!("journal"),
-                    state.journal_date.format("%Y-%m-%d")
+                    journal_date_str
                 )
             };
             (title, desc, media)
@@ -1887,7 +1891,10 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                     let dur = (session.end - session.start) / 60;
                     session_lines.push(format!(
                         "- {} {}-{} *({})*",
-                        s_dt.format("%Y-%m-%d"),
+                        crate::model::calendar::format_ymd(
+                            s_dt.date_naive(),
+                            crate::model::calendar::calendar_system()
+                        ),
                         s_dt.format("%H:%M"),
                         e_dt.format("%H:%M"),
                         crate::model::parser::format_duration_human(dur as u32)
@@ -2276,7 +2283,14 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
             }
 
             let input_text = Line::from(input_spans);
-            let input = Paragraph::new(input_text)
+            let mut input_lines = vec![input_text];
+            for w in &input_warnings {
+                input_lines.push(Line::from(Span::styled(
+                    format!(" {}", w),
+                    Style::default().fg(pal.danger),
+                )));
+            }
+            let input = Paragraph::new(input_lines)
                 .style(Style::default())
                 .block(Block::default().borders(Borders::ALL).title(title_str))
                 .wrap(Wrap { trim: false });
@@ -2683,7 +2697,10 @@ pub fn draw(f: &mut Frame, state: &mut AppState) {
                 format!(
                     " {} ({}) ",
                     rust_i18n::t!("edit_description_title"),
-                    state.journal_date.format("%Y-%m-%d")
+                    crate::model::calendar::format_ymd(
+                        state.journal_date,
+                        crate::model::calendar::calendar_system()
+                    )
                 )
             }
         } else {

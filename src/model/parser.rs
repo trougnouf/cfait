@@ -96,6 +96,10 @@ pub struct ParserLexicon {
     /// Extra date formats forced by the user's `date_format` setting.
     /// Tried after ISO/compact and before the locale format.
     pub configured_date_formats: Vec<String>,
+    /// The active calendar system (from the `calendar_system` setting).
+    /// Copied from the global at build time like `configured_date_formats`,
+    /// so tests can build isolated lexicons without racing on the global.
+    pub calendar_system: crate::config::CalendarSystem,
     pub unit_m: String,
     pub unit_h: String,
     pub unit_d: String,
@@ -439,12 +443,14 @@ impl ParserLexicon {
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let calendar_system = crate::model::calendar::calendar_system();
 
         Self {
             exact,
             prefixes,
             date_format,
             configured_date_formats,
+            calendar_system,
             unit_m: get_first("parser_unit_minutes", "m"),
             unit_h: get_first("parser_unit_hours", "h"),
             unit_d: get_first("parser_unit_days", "d"),
@@ -2841,40 +2847,69 @@ pub fn parse_smart_date_at_with_lex(
     lex: &ParserLexicon,
     today: NaiveDate,
 ) -> Option<DateType> {
-    if let Ok(date) = NaiveDate::parse_from_str(val, "%Y-%m-%d") {
-        return Some(DateType::AllDay(date));
-    }
-    if val.len() == 8
-        && val.chars().all(|c| c.is_numeric())
-        && let Ok(date) = NaiveDate::parse_from_str(val, "%Y%m%d")
-    {
-        return Some(DateType::AllDay(date));
-    }
+    // Calendar prefix override (`@j:1405-10-07`): parse under the named
+    // system regardless of the active setting. Unprefixed input follows the
+    // lexicon's calendar system (the active `calendar_system` setting).
+    let (sys, val) = match val.split_once(':') {
+        Some((code, rest))
+            if !rest.is_empty()
+                && code.len() <= 2
+                && code.chars().all(|c| c.is_ascii_alphabetic()) =>
+        {
+            match crate::model::calendar::system_from_prefix(code) {
+                Some(s) => (s, rest),
+                None => (lex.calendar_system, val),
+            }
+        }
+        _ => (lex.calendar_system, val),
+    };
 
-    // The user's explicit `date_format` setting wins over the locale format.
-    for fmt in &lex.configured_date_formats {
-        if let Ok(date) = NaiveDate::parse_from_str(val, fmt) {
+    if sys == crate::config::CalendarSystem::Gregorian {
+        if let Ok(date) = NaiveDate::parse_from_str(val, "%Y-%m-%d") {
             return Some(DateType::AllDay(date));
         }
-    }
-    if let Ok(date) = NaiveDate::parse_from_str(val, &lex.date_format) {
-        return Some(DateType::AllDay(date));
-    }
-
-    if val.len() == 7 && val.is_ascii() && val.as_bytes()[4] == b'-' {
-        let y = val[0..4].parse::<i32>().ok();
-        let m = val[5..7].parse::<u32>().ok();
-        if let (Some(year), Some(month)) = (y, m)
-            && (1..=12).contains(&month)
+        if val.len() == 8
+            && val.chars().all(|c| c.is_numeric())
+            && let Ok(date) = NaiveDate::parse_from_str(val, "%Y%m%d")
         {
-            return Some(DateType::Month(year, month));
+            return Some(DateType::AllDay(date));
         }
-    }
-    if val.len() == 4
-        && val.chars().all(|c| c.is_numeric())
-        && let Ok(y) = val.parse::<i32>()
-    {
-        return Some(DateType::Year(y));
+
+        // The user's explicit `date_format` setting wins over the locale format.
+        for fmt in &lex.configured_date_formats {
+            if let Ok(date) = NaiveDate::parse_from_str(val, fmt) {
+                return Some(DateType::AllDay(date));
+            }
+        }
+        if let Ok(date) = NaiveDate::parse_from_str(val, &lex.date_format) {
+            return Some(DateType::AllDay(date));
+        }
+
+        if val.len() == 7 && val.is_ascii() && val.as_bytes()[4] == b'-' {
+            let y = val[0..4].parse::<i32>().ok();
+            let m = val[5..7].parse::<u32>().ok();
+            if let (Some(year), Some(month)) = (y, m)
+                && (1..=12).contains(&month)
+            {
+                return Some(DateType::Month(year, month));
+            }
+        }
+        if val.len() == 4
+            && val.chars().all(|c| c.is_numeric())
+            && let Ok(y) = val.parse::<i32>()
+        {
+            return Some(DateType::Year(y));
+        }
+    } else if let Some((y, m, d)) = crate::model::calendar::parse_ymd(val) {
+        // Non-Gregorian systems accept only their native year-first numeric
+        // format (variable-width year, `-` or `/` separators). Fuzzy
+        // month/year tokens are Gregorian-anchored (DateType::Month/Year)
+        // and a Jalali month spans two Gregorian months, so they are
+        // rejected here — type a full date, or use the `@g:` prefix.
+        // Relative tokens below stay calendar-agnostic.
+        if let Some(date) = crate::model::calendar::from_system(y, m, d, sys) {
+            return Some(DateType::AllDay(date));
+        }
     }
 
     let lower = val.to_lowercase();
@@ -2909,6 +2944,140 @@ pub fn parse_smart_date_at_with_lex(
         }
     }
     None
+}
+
+/// Live warnings for smart input that won't parse as the user likely
+/// intends. Currently: fuzzy month/year date tokens (`@2026-12`, `@2026`)
+/// rejected because the active calendar system is non-Gregorian (they are
+/// Gregorian-anchored). Returns localized messages; empty when the input is
+/// fine. Callers show these near the input line as the user types.
+pub fn smart_input_warnings(input: &str) -> Vec<String> {
+    let lex_guard = LEXICON.read().unwrap();
+    smart_input_warnings_with_lex(input, &lex_guard)
+}
+
+/// [`smart_input_warnings`] with an explicit lexicon (tests build their own
+/// with an explicit `calendar_system`, so they never race on the global).
+/// Advisory message for a numeric year outside the active system's plausible
+/// era (see calendar::year_plausible). Shared by the smart-input and
+/// jump-to-date warning paths.
+fn implausible_year_message(year: i32, sys: crate::config::CalendarSystem) -> String {
+    let system = match sys {
+        crate::config::CalendarSystem::Gregorian => {
+            rust_i18n::t!("calendar_system_gregorian").to_string()
+        }
+        crate::config::CalendarSystem::Jalali => {
+            rust_i18n::t!("calendar_system_jalali").to_string()
+        }
+        crate::config::CalendarSystem::Roc => rust_i18n::t!("calendar_system_roc").to_string(),
+        crate::config::CalendarSystem::Buddhist => {
+            rust_i18n::t!("calendar_system_buddhist").to_string()
+        }
+    };
+    rust_i18n::t!("warning_year_implausible", year = year, system = system).to_string()
+}
+
+pub fn smart_input_warnings_with_lex(input: &str, lex: &ParserLexicon) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    for (_, _, word) in split_input_respecting_quotes(input) {
+        let lower = word.to_lowercase();
+        let Some((prefix, rem, _)) = lex.extract_prefix(&word, &lower) else {
+            continue;
+        };
+        if !matches!(
+            prefix,
+            PrefixToken::Due
+                | PrefixToken::Start
+                | PrefixToken::StartDue
+                | PrefixToken::Done
+                | PrefixToken::Reminder
+        ) {
+            continue;
+        }
+        // An explicit system prefix opts out of the active-system rules.
+        if let Some((code, _)) = rem.split_once(':')
+            && crate::model::calendar::system_from_prefix(code).is_some()
+        {
+            continue;
+        }
+        // Fuzzy month/year tokens are Gregorian-anchored and rejected under
+        // a non-Gregorian active system.
+        if lex.calendar_system != crate::config::CalendarSystem::Gregorian
+            && looks_like_fuzzy_date(rem)
+            && parse_smart_date_with_lex(rem, lex).is_none()
+        {
+            warnings.push(rust_i18n::t!("warning_fuzzy_date_rejected").to_string());
+        }
+        // Implausible year: a numeric year far outside the active system's
+        // era usually means a date typed out of another system's habit
+        // (`@2026-12-28` in Jalali mode lands in Gregorian 2647; the mirror
+        // image in Gregorian mode is `@1405-10-07` landing in 1405 CE).
+        // Advisory only — the parse itself is unchanged.
+        if let Some((year, _, _)) = crate::model::calendar::parse_ymd(rem)
+            && !crate::model::calendar::year_plausible(year, lex.calendar_system)
+        {
+            warnings.push(implausible_year_message(year, lex.calendar_system));
+        }
+    }
+    let mut unique: Vec<String> = Vec::new();
+    for w in warnings {
+        if !unique.contains(&w) {
+            unique.push(w);
+        }
+    }
+    unique
+}
+
+/// Parse a single date input (jump-to-date fields) under the active calendar
+/// system. Accepts full dates in the active system (or via a `@x:` prefix)
+/// and relative tokens; fuzzy month/year tokens are not accepted.
+pub fn parse_single_date_input(input: &str) -> Option<NaiveDate> {
+    parse_smart_date(input.trim()).and_then(|d| match d {
+        DateType::AllDay(nd) => Some(nd),
+        DateType::Specific(dt) => Some(dt.with_timezone(&Local).date_naive()),
+        _ => None,
+    })
+}
+
+/// Advisory warnings for a bare date input (jump-to-date fields): the same
+/// implausible-year check as the smart-input warnings, for inputs that carry
+/// no date prefix token. Explicit `@x:` system prefixes opt out.
+pub fn single_date_input_warnings(input: &str) -> Vec<String> {
+    let lex_guard = LEXICON.read().unwrap();
+    single_date_input_warnings_with_lex(input, &lex_guard)
+}
+
+/// [`single_date_input_warnings`] with an explicit lexicon (for tests).
+pub fn single_date_input_warnings_with_lex(input: &str, lex: &ParserLexicon) -> Vec<String> {
+    let trimmed = input.trim();
+    // Strip a leading '@' first so the prefix opt-out below is explicit
+    // rather than incidental (parse_ymd would reject "@g:..." anyway).
+    let rem = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    if let Some((code, _)) = rem.split_once(':')
+        && crate::model::calendar::system_from_prefix(code).is_some()
+    {
+        return Vec::new();
+    }
+    let Some((year, _, _)) = crate::model::calendar::parse_ymd(rem) else {
+        return Vec::new();
+    };
+    if crate::model::calendar::year_plausible(year, lex.calendar_system) {
+        return Vec::new();
+    }
+    vec![implausible_year_message(year, lex.calendar_system)]
+}
+
+/// Shape check for fuzzy month/year tokens: `YYYY-MM` (two numeric parts)
+/// or a bare 4-digit year.
+fn looks_like_fuzzy_date(v: &str) -> bool {
+    let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    if v.len() == 4 && numeric(v) {
+        return true;
+    }
+    if let Some((a, b)) = v.split_once('-') {
+        return numeric(a) && numeric(b) && a.len() <= 6 && b.len() <= 2;
+    }
+    false
 }
 
 pub fn parse_weekday_code(s: &str) -> Option<&'static str> {
@@ -4568,6 +4737,14 @@ pub fn parse_session_input(input: &str) -> Option<crate::model::item::WorkSessio
             target_date = d;
         } else if let Ok(d) = chrono::NaiveDate::parse_from_str(&lower, "%Y-%m-%d") {
             target_date = d;
+        } else if lex.calendar_system != crate::config::CalendarSystem::Gregorian
+            && let Some((y, m, d)) = crate::model::calendar::parse_ymd(&lower)
+            && let Some(date) = crate::model::calendar::from_system(y, m, d, lex.calendar_system)
+        {
+            // Non-Gregorian mode: accept the active system's year-first
+            // numeric format (Gregorian mode keeps the strict ISO branch
+            // above, unchanged).
+            target_date = date;
         } else if lower.contains('-') && lower.split('-').count() == 2 {
             let parts: Vec<&str> = lower.split('-').collect();
             if let (Some(t1), Some(t2)) = (parse_time_string(parts[0]), parse_time_string(parts[1]))

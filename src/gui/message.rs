@@ -227,6 +227,7 @@ pub enum Message {
     SetPausedSortBehavior(crate::config::PausedSortBehavior),
     SetSortPreset(crate::config::SortPreset),
     SetDateFormat(crate::config::DateFormat),
+    SetCalendarSystem(crate::config::CalendarSystem),
     CycleFocus(bool),
     OpenHelp(crate::help::HelpTab),
     CloseHelp,

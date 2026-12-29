@@ -54,7 +54,7 @@ use crate::config::Config;
 use crate::context::AppContext;
 use crate::journal::Action as JournalAction;
 use crate::model::{AppIntent, DateType, RecurrenceEngine, Task, TaskStatus};
-use chrono::{DateTime, Datelike, NaiveTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
 use fastrand;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -2227,6 +2227,17 @@ impl TaskStore {
         is_journal: bool,
         tree_view: bool,
     ) -> Result<SyncTreeResult, String> {
+        // Calendar guard: edit buffers carry a marker recording the calendar
+        // system they were rendered under. If the setting changed since the
+        // buffer was opened, refuse the save rather than misparsing its
+        // dates under the new system. The marker is stripped either way so
+        // it never persists into descriptions.
+        let cleaned_markdown;
+        let markdown: &str = {
+            let cleaned = crate::model::calendar::check_markdown_buffer(markdown)?;
+            cleaned_markdown = cleaned;
+            cleaned_markdown.as_str()
+        };
         let mut actions = Vec::new();
         let mut mints = Vec::new();
         let old_descendants = self.get_descendant_uids(root_uid);
@@ -4070,9 +4081,12 @@ impl TaskStore {
     /// When several entries share a date (the daily note plus date-anchored
     /// wiki pages), the entry whose summary is the date string wins;
     /// otherwise the smallest uid wins, so the result is deterministic.
+    /// Daily-note summaries are stored as the Gregorian date string (their
+    /// synced identity), so the comparison is system-independent.
     pub fn get_journal_entry(&self, calendar_href: &str, date: chrono::NaiveDate) -> Option<&Task> {
         let map = self.calendars.get(calendar_href)?;
-        let date_str = date.format("%Y-%m-%d").to_string();
+        let date_str =
+            crate::model::calendar::format_ymd(date, crate::config::CalendarSystem::Gregorian);
         let mut fallback: Option<&Task> = None;
         for task in map.values() {
             if task.is_journal && task.dtstart.as_ref().map(|d| d.to_date_naive()) == Some(date) {
@@ -5243,6 +5257,7 @@ impl TaskStore {
         let active_tree = self.build_journal_page_tree(&active_pages, &active_nestable);
         let archived_tree = self.build_journal_page_tree(&archived_pages, &archived_nestable);
 
+        let sys = crate::model::calendar::calendar_system();
         let mut timeline: std::collections::BTreeMap<
             i32,
             std::collections::BTreeMap<u32, Vec<&Task>>,
@@ -5250,10 +5265,11 @@ impl TaskStore {
         for t in &date_journals {
             if let Some(dt) = &t.dtstart {
                 let d = dt.to_date_naive();
+                let (sy, sm, _) = crate::model::calendar::to_system(d, sys);
                 timeline
-                    .entry(d.year())
+                    .entry(sy)
                     .or_default()
-                    .entry(d.month())
+                    .entry(sm)
                     .or_default()
                     .push(*t);
             }
@@ -5450,7 +5466,7 @@ impl TaskStore {
 
                     if year_expanded {
                         for (month, tasks) in months.iter().rev() {
-                            let month_name = crate::model::display::local_month_abbr(*month);
+                            let month_name = crate::model::display::local_month_abbr(sys, *month);
 
                             let month_key = format!("j:m:{}:{}", year, month);
                             let month_expanded = options.expanded_tags.contains(&month_key);

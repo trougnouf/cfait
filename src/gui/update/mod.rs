@@ -236,6 +236,7 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
         | Message::SetPausedSortBehavior(_)
         | Message::SetSortPreset(_)
         | Message::SetDateFormat(_)
+        | Message::SetCalendarSystem(_)
         | Message::ToggleSortStandardByPriorityToggle
         | Message::SelectCalendar(_)
         | Message::ToggleCalendarDisabled(_, _)

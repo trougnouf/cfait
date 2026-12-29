@@ -2461,6 +2461,21 @@ fn view_input_area(app: &GuiApp) -> Element<'_, Message> {
             .align_y(iced::Alignment::Center)
     };
 
+    // Live warning for smart input that won't parse as intended (e.g. fuzzy
+    // month/year dates rejected in a non-Gregorian calendar mode).
+    let input_warnings = crate::model::parser::smart_input_warnings(&app.input_value.text());
+    let warning_element: Option<Element<'_, Message>> = if input_warnings.is_empty() {
+        None
+    } else {
+        let mut col = column![].spacing(2);
+        for w in &input_warnings {
+            col = col.push(text(w.clone()).size(12).style(|theme: &Theme| text::Style {
+                color: Some(theme.extended_palette().danger.base.color),
+            }));
+        }
+        Some(col.into())
+    };
+
     let is_desc_focused = app.last_edited_field == 1 || app.editing_tree_uid.is_some();
     let active_content = if is_desc_focused {
         &app.description_value
@@ -2684,7 +2699,11 @@ fn view_input_area(app: &GuiApp) -> Element<'_, Message> {
         let col = if app.editing_tree_uid.is_some() {
             column![top_bar, desc_container, banner_element]
         } else {
-            column![top_bar, title_row, desc_container, banner_element]
+            let mut c = column![top_bar, title_row];
+            if let Some(w) = warning_element {
+                c = c.push(w);
+            }
+            c.push(desc_container).push(banner_element)
         };
 
         col.spacing(10)
@@ -2696,6 +2715,9 @@ fn view_input_area(app: &GuiApp) -> Element<'_, Message> {
             .into()
     } else {
         let mut col = column![title_row].spacing(5);
+        if let Some(w) = warning_element {
+            col = col.push(w);
+        }
         if let Some(banner) = context_banner {
             col = col.push(banner);
         }
@@ -2863,12 +2885,14 @@ fn view_ics_import_overlay<'a>(app: &'a GuiApp) -> Element<'a, Message> {
 
 fn view_journal_main_pane<'a>(app: &'a GuiApp) -> Element<'a, Message> {
     let date = app.journal_date;
+    let sys = crate::model::calendar::calendar_system();
+    let (sys_y, sys_m, sys_d) = crate::model::calendar::to_system(date, sys);
     let date_str = rust_i18n::t!(
         "journal_date_full",
         weekday = crate::model::display::local_weekday_name(date.weekday()),
-        month = crate::model::display::local_month_name(date.month()),
-        day = date.day(),
-        year = date.year()
+        month = crate::model::display::local_month_name(sys, sys_m),
+        day = sys_d,
+        year = sys_y
     )
     .to_string();
 

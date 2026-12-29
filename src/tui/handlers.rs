@@ -1004,7 +1004,13 @@ fn save_description(state: &mut AppState, action_tx: &Sender<Action>) {
             new_journal.is_journal = true;
             new_journal.calendar_href = target_href;
             new_journal.dtstart = Some(crate::model::DateType::AllDay(state.journal_date));
-            new_journal.summary = state.journal_date.format("%Y-%m-%d").to_string();
+            // Storage stays Gregorian: the summary is the daily note's synced
+            // identity; the displayed title is derived from the date at render
+            // time, so it follows the active system on every device.
+            new_journal.summary = crate::model::calendar::format_ymd(
+                state.journal_date,
+                crate::config::CalendarSystem::Gregorian,
+            );
             state.edit_generation = state.edit_generation.wrapping_add(1);
             let new_uid = new_journal.uid.clone();
             state.store.add_task(new_journal.clone());
@@ -2850,7 +2856,7 @@ pub async fn handle_key_event(
         InputMode::JumpingToDate => match key.code {
             KeyCode::Enter => {
                 let input = state.input_buffer.trim();
-                if let Ok(d) = chrono::NaiveDate::parse_from_str(input, "%Y-%m-%d") {
+                if let Some(d) = crate::model::parser::parse_single_date_input(input) {
                     state.journal_date = d;
                     state.journal_editing_uid = None;
                     state.active_focus = Focus::Calendar;

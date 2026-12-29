@@ -656,6 +656,15 @@ pub fn view_settings(app: &GuiApp) -> Element<'_, Message> {
                     Length::Fill,
                 ),
                 muted_note(rust_i18n::t!("settings_date_format_explain")),
+                Space::new().height(5),
+                pick_row(
+                    rust_i18n::t!("calendar_system_label"),
+                    crate::config::CalendarSystem::iter().collect(),
+                    Some(app.calendar_system),
+                    Message::SetCalendarSystem,
+                    Length::Fill,
+                ),
+                muted_note(rust_i18n::t!("settings_calendar_system_explain")),
                 Space::new().height(10),
                 text(rust_i18n::t!("settings_urgent_and_timeframes"))
                     .size(16)

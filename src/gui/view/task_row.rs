@@ -436,14 +436,23 @@ pub fn view_task_row<'a>(
                                 (icon::CALENDAR_XMARK, Color::from_rgb(0.8, 0.2, 0.2))
                             };
 
-                        let date_str = local_done.format("%Y-%m-%d").to_string();
+                        let sys = crate::model::calendar::calendar_system();
+                        let date_str =
+                            crate::model::calendar::format_ymd(local_done.date_naive(), sys);
                         row_content = row_content.push(
                             button(
                                 row![
                                     icon::icon(done_icon).size(12).color(done_color),
-                                    text(local_done.format("%Y-%m-%d %H:%M").to_string())
-                                        .size(14)
-                                        .color(done_color)
+                                    text(format!(
+                                        "{} {}",
+                                        crate::model::calendar::format_ymd(
+                                            local_done.date_naive(),
+                                            sys
+                                        ),
+                                        local_done.format("%H:%M")
+                                    ))
+                                    .size(14)
+                                    .color(done_color)
                                 ]
                                 .spacing(3)
                                 .align_y(iced::Alignment::Center),

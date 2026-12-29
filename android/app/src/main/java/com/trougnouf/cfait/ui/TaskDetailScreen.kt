@@ -1180,11 +1180,11 @@ fun TaskDetailScreen(
             if (task!!.createdDateIso != null || task!!.lastModifiedDateIso != null) {
                 val dateStrs = mutableListOf<String>()
                 if (task!!.createdDateIso != null) {
-                    val createdStr = formatIsoToLocal(task!!.createdDateIso!!)
+                    val createdStr = task!!.createdDateDisplay.ifEmpty { formatIsoToLocal(task!!.createdDateIso!!) }
                     dateStrs.add("${stringResource(R.string.created_label)}: $createdStr")
                 }
                 if (task!!.lastModifiedDateIso != null && task!!.lastModifiedDateIso != task!!.createdDateIso) {
-                    val modifiedStr = formatIsoToLocal(task!!.lastModifiedDateIso!!)
+                    val modifiedStr = task!!.lastModifiedDateDisplay.ifEmpty { formatIsoToLocal(task!!.lastModifiedDateIso!!) }
                     dateStrs.add("${stringResource(R.string.last_modified_label)}: $modifiedStr")
                 }
                 if (dateStrs.isNotEmpty()) {
@@ -1210,7 +1210,7 @@ fun DynamicTaskName(api: CfaitMobile, defaultName: String, uid: String) {
         try {
             val t = withContext(Dispatchers.IO) { api.getTaskByUid(uid) }
             if (t != null && t.isDone) {
-                val dateStr = t.completedDateIso?.let { formatIsoToLocal(it) }
+                val dateStr = if (t.completedDateDisplay.isNotEmpty()) t.completedDateDisplay else t.completedDateIso?.let { formatIsoToLocal(it) }
                 displayName = if (dateStr != null) "${t.summary} (✓ $dateStr)" else "${t.summary} (✓)"
             } else if (t != null) {
                 displayName = t.summary

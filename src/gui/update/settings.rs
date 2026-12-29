@@ -7,8 +7,8 @@ use crate::gui::async_ops::*;
 use crate::gui::message::Message;
 use crate::gui::state::{AppState, GuiApp};
 use crate::gui::update::common::{
-    apply_alias_retroactively, dispatch_intent, flash_info_message, refresh_filtered_tasks,
-    save_config,
+    apply_alias_retroactively, cancel_edit_sessions_for_calendar_change, dispatch_intent,
+    flash_info_message, refresh_filtered_tasks, save_config,
 };
 use crate::model::{find_useless_alias_values, parser::validate_alias_integrity};
 use crate::storage::{LOCAL_CALENDAR_HREF, LocalCalendarRegistry, LocalStorage};
@@ -193,7 +193,18 @@ async fn import_ics_into(
     }
 }
 
-pub fn apply_config_to_app(app: &mut GuiApp, config: &crate::config::Config) {
+pub fn apply_config_to_app(app: &mut GuiApp, config: &crate::config::Config) -> Task<Message> {
+    // A calendar change invalidates every buffer rendered under the old
+    // system: flush and close edit sessions before switching (so their
+    // text parses under the system it was rendered in), then re-render the
+    // journal editor under the new one at the end of this function.
+    let calendar_changed = app.calendar_system != config.calendar_system;
+    let journal_open = calendar_changed && app.journal_editing_uid.is_some();
+    if journal_open {
+        crate::gui::update::view::flush_journal_save(app);
+    }
+    let had_sessions = calendar_changed && cancel_edit_sessions_for_calendar_change(app);
+
     app.core_config = config.clone();
     app.sort_calendars();
     app.hidden_calendars = config.hidden_calendars.clone().into_iter().collect();
@@ -211,6 +222,8 @@ pub fn apply_config_to_app(app: &mut GuiApp, config: &crate::config::Config) {
     app.sort_preset = config.sort_preset;
     app.date_format = config.date_format;
     crate::model::parser::set_configured_date_formats(config.date_format.chrono_formats());
+    app.calendar_system = config.calendar_system;
+    crate::model::calendar::set_calendar_system(config.calendar_system);
     app.ui_scale = config.ui_scale;
     app.show_priority_numbers = config.show_priority_numbers;
     app.sync_settings = config.sync_settings;
@@ -279,6 +292,19 @@ pub fn apply_config_to_app(app: &mut GuiApp, config: &crate::config::Config) {
     app.log_level = config.log_level;
     app.first_day_of_week = config.first_day_of_week;
     crate::system::set_log_level(config.log_level.to_level_filter());
+
+    if calendar_changed {
+        if journal_open {
+            crate::gui::update::view::reload_journal_editor(app);
+        }
+        if had_sessions || journal_open {
+            return flash_info_message(
+                app,
+                rust_i18n::t!("edit_cancelled_calendar_changed").to_string(),
+            );
+        }
+    }
+    Task::none()
 }
 
 pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
@@ -314,7 +340,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.ob_tls_client_key_path = config.tls_client_key_path.clone().unwrap_or_default();
             app.ob_default_cal = config.default_calendar.clone();
 
-            apply_config_to_app(app, &config);
+            let config_flash = apply_config_to_app(app, &config);
 
             let mut cached_cals = Cache::load_calendars(app.ctx.as_ref()).unwrap_or_default();
 
@@ -384,17 +410,20 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.state = AppState::Active;
             app.loading = true;
             app.syncing = true;
-            Task::perform(connect_and_fetch_wrapper(app.ctx.clone(), config), |res| {
-                Message::Loaded(res.map_err(|e| e.to_string()))
-            })
+            Task::batch(vec![
+                config_flash,
+                Task::perform(connect_and_fetch_wrapper(app.ctx.clone(), config), |res| {
+                    Message::Loaded(res.map_err(|e| e.to_string()))
+                }),
+            ])
         }
         Message::ConfigUpdated(config_box) => {
             let config = *config_box;
-            apply_config_to_app(app, &config);
+            let config_flash = apply_config_to_app(app, &config);
 
             // Refresh UI without full reload
             refresh_filtered_tasks(app);
-            Task::none()
+            config_flash
         }
 
         Message::ConfigLoaded(Err(e)) => {

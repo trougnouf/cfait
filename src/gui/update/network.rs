@@ -89,7 +89,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             trigger_external_reload(app)
         }
         Message::ExternalReloaded(cfg, calendars, store_data) => {
-            crate::gui::update::settings::apply_config_to_app(app, &cfg);
+            let config_flash = crate::gui::update::settings::apply_config_to_app(app, &cfg);
             app.calendars = calendars;
             app.sort_calendars();
 
@@ -106,7 +106,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
 
             crate::gui::update::common::update_journal_state(app);
             refresh_filtered_tasks(app);
-            release_loading(app)
+            Task::batch(vec![config_flash, release_loading(app)])
         }
         Message::InitBackgroundWorker(tx) => {
             app.bg_tx = Some(tx.clone());

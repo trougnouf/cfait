@@ -170,6 +170,11 @@ async fn apply_markdown_update(
     String,
 > {
     let def_time = chrono::NaiveTime::parse_from_str(&config.default_reminder_time, "%H:%M").ok();
+    // Calendar guard: verify the buffer's marker before ANY parsing. The
+    // non-tree branch below parses the smart-input first line itself, before
+    // sync_tree_from_markdown re-checks the remainder, so the check cannot
+    // live only inside the tree sync.
+    cfait::model::calendar::verify_markdown_buffer(new_content)?;
     let mut actions = Vec::new();
     let mut warnings = Vec::new();
 
@@ -428,6 +433,7 @@ async fn main() -> Result<()> {
     let is_interactive_tui = command.is_empty();
     let config = cfait::config::Config::load(ctx.as_ref()).unwrap_or_default();
     cfait::model::parser::set_configured_date_formats(config.date_format.chrono_formats());
+    cfait::model::calendar::set_calendar_system(config.calendar_system);
     cfait::system::init_logging(
         ctx.as_ref(),
         !is_interactive_tui,
@@ -1514,7 +1520,7 @@ async fn main() -> Result<()> {
                 .get_task_ref(&full_uid)
                 .map(|t| t.is_journal)
                 .unwrap_or(false);
-            let initial_content = if use_tree {
+            let initial_content = cfait::model::calendar::tag_edit_buffer(if use_tree {
                 let mut cals =
                     cfait::cache::Cache::load_calendars(ctx.as_ref()).unwrap_or_default();
                 if let Ok(locals) = cfait::storage::LocalCalendarRegistry::load(ctx.as_ref()) {
@@ -1543,7 +1549,7 @@ async fn main() -> Result<()> {
                     content.push_str(&desc_md);
                 }
                 content
-            };
+            });
 
             let new_content = match run_editor_cli(&initial_content, &config) {
                 Ok(c) => c,

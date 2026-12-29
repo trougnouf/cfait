@@ -4,7 +4,8 @@ use crate::gui::async_ops::*;
 use crate::gui::message::Message;
 use crate::gui::state::{AppState, Focus, GuiApp, ResizeDirection, SidebarMode};
 use crate::gui::update::common::{
-    active_suggestion_editor, ensure_journal_editor_caret_visible, indent_line, outdent_line,
+    active_suggestion_editor, cancel_edit_sessions_for_calendar_change,
+    ensure_journal_editor_caret_visible, flash_info_message, indent_line, outdent_line,
     refresh_filtered_tasks, save_config, scroll_to_selected, scroll_to_selected_delayed,
     set_active_focus, track_journal_editor_scroll,
 };
@@ -39,7 +40,7 @@ fn flush_journal_title_save(app: &mut GuiApp) {
     }
 }
 
-fn flush_journal_save(app: &mut GuiApp) {
+pub(crate) fn flush_journal_save(app: &mut GuiApp) {
     app.journal_debounce_version = app.journal_debounce_version.wrapping_add(1);
     // Cancel a pending debounced title save and flush it now, so leaving the
     // tab (or switching date/page/collection) never loses a typed title.
@@ -66,7 +67,11 @@ fn flush_journal_save(app: &mut GuiApp) {
             new_journal.is_journal = true;
             new_journal.calendar_href = href.clone();
             new_journal.dtstart = Some(crate::model::DateType::AllDay(date));
-            new_journal.summary = date.format("%Y-%m-%d").to_string();
+            // Storage stays Gregorian: the summary is the daily note's synced
+            // identity; the displayed title is derived from the date at render
+            // time, so it follows the active system on every device.
+            new_journal.summary =
+                crate::model::calendar::format_ymd(date, crate::config::CalendarSystem::Gregorian);
             app.edit_generation = app.edit_generation.wrapping_add(1);
             app.store.add_task(new_journal.clone());
             if let Some(tx) = &app.bg_tx {
@@ -127,7 +132,7 @@ fn flush_journal_save(app: &mut GuiApp) {
 /// Load the daily-note content for `date` from `href` into the journal editor,
 /// tracking the existing entry in `journal_editing_uid` (or clearing it when
 /// no entry exists yet).
-fn load_daily_note_into(app: &mut GuiApp, href: &str, date: chrono::NaiveDate) {
+pub(crate) fn load_daily_note_into(app: &mut GuiApp, href: &str, date: chrono::NaiveDate) {
     app.journal_history.clear();
     if let Some(entry) = app.store.get_journal_entry(href, date) {
         let md = crate::model::extractor::serialize_journal_document(
@@ -136,12 +141,40 @@ fn load_daily_note_into(app: &mut GuiApp, href: &str, date: chrono::NaiveDate) {
             &app.calendars,
         );
         let uid = entry.uid.clone();
-        app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(&md));
+        app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(
+            &crate::model::calendar::tag_edit_buffer(md),
+        ));
         app.journal_editing_uid = Some(uid);
     } else {
         app.set_journal_editor_content(iced::widget::text_editor::Content::new());
         app.journal_editing_uid = None;
     }
+}
+
+/// Re-render the open journal editor under the current calendar system.
+/// Called after a calendar change flushed the editor under the old system:
+/// the store then holds everything, so re-serializing loses nothing and the
+/// buffer (and its marker, when non-Gregorian) matches the new system.
+/// Works for both daily notes and wiki pages, which share the same
+/// serialization.
+pub(crate) fn reload_journal_editor(app: &mut GuiApp) {
+    let Some(uid) = app.journal_editing_uid.clone() else {
+        return;
+    };
+    let Some(task) = app.store.get_task_ref(&uid).cloned() else {
+        app.journal_editing_uid = None;
+        app.set_journal_editor_content(iced::widget::text_editor::Content::new());
+        return;
+    };
+    app.journal_history.clear();
+    let md = crate::model::extractor::serialize_journal_document(&app.store, &uid, &app.calendars);
+    if task.dtstart.is_none() {
+        // Wiki page: the title input is visible and bound to the summary.
+        app.journal_title_input = task.summary.clone();
+    }
+    app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(
+        &crate::model::calendar::tag_edit_buffer(md),
+    ));
 }
 
 /// Returns the full text of a text-editor `Content` and the byte offset of
@@ -1082,7 +1115,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             set_active_focus(app, Focus::Sidebar);
             if mode == SidebarMode::Journal {
                 if app.journal_date_input.is_empty() {
-                    app.journal_date_input = app.journal_date.format("%Y-%m-%d").to_string();
+                    app.journal_date_input = crate::model::calendar::format_ymd(
+                        app.journal_date,
+                        crate::model::calendar::calendar_system(),
+                    );
                 }
                 if !app.journal_initialized {
                     // First visit since app start: default to today's daily
@@ -1090,7 +1126,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     app.journal_initialized = true;
                     app.journal_date = chrono::Local::now().date_naive();
                     let today = app.journal_date;
-                    app.journal_date_input = today.format("%Y-%m-%d").to_string();
+                    app.journal_date_input = crate::model::calendar::format_ymd(
+                        today,
+                        crate::model::calendar::calendar_system(),
+                    );
                     let href = app.resolve_journal_href(today);
                     app.journal_editing_uid = None;
                     app.journal_title_input.clear();
@@ -1118,7 +1157,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                         app.journal_title_input.clear();
                         app.journal_date = chrono::Local::now().date_naive();
                         let today = app.journal_date;
-                        app.journal_date_input = today.format("%Y-%m-%d").to_string();
+                        app.journal_date_input = crate::model::calendar::format_ymd(
+                            today,
+                            crate::model::calendar::calendar_system(),
+                        );
                         let href = app.resolve_journal_href(today);
                         app.journal_editing_href = Some(href.clone());
                         app.active_cal_href = Some(href.clone());
@@ -1135,7 +1177,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                                 &app.calendars,
                             );
                             app.set_journal_editor_content(
-                                iced::widget::text_editor::Content::with_text(&md),
+                                iced::widget::text_editor::Content::with_text(
+                                    &crate::model::calendar::tag_edit_buffer(md),
+                                ),
                             );
                             app.journal_history.clear();
                         }
@@ -1157,7 +1201,8 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             flush_journal_save(app);
             app.journal_title_input.clear();
             app.journal_date = date;
-            app.journal_date_input = date.format("%Y-%m-%d").to_string();
+            app.journal_date_input =
+                crate::model::calendar::format_ymd(date, crate::model::calendar::calendar_system());
             let href = app.resolve_journal_href(date);
             load_daily_note_into(app, &href, date);
             Task::none()
@@ -1182,7 +1227,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                     &uid,
                     &app.calendars,
                 );
-                app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(&md));
+                app.set_journal_editor_content(iced::widget::text_editor::Content::with_text(
+                    &crate::model::calendar::tag_edit_buffer(md),
+                ));
                 app.journal_history.clear();
                 app.editor_maximized = true;
             } else {
@@ -1227,14 +1274,15 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::JournalDateInputSubmit => {
-            match chrono::NaiveDate::parse_from_str(app.journal_date_input.trim(), "%Y-%m-%d") {
-                Ok(parsed) => {
+            let input = app.journal_date_input.trim().to_string();
+            match crate::model::parser::parse_single_date_input(&input) {
+                Some(parsed) => {
                     flush_journal_save(app);
                     app.journal_date = parsed;
                     let href = app.resolve_journal_href(parsed);
                     load_daily_note_into(app, &href, parsed);
                 }
-                Err(_) => {
+                None => {
                     app.error_msg = Some(rust_i18n::t!("error_invalid_date").to_string());
                 }
             }
@@ -1429,6 +1477,44 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.date_format = val;
             crate::model::parser::set_configured_date_formats(val.chrono_formats());
             save_config(app);
+            Task::none()
+        }
+        Message::SetCalendarSystem(val) => {
+            if val == app.calendar_system {
+                return Task::none();
+            }
+            // Flush and close edit sessions while the old system is still
+            // active, so their rendered text parses under the system it was
+            // rendered in; re-render the journal editor under the new one.
+            // Without this, an open buffer rendered under the old system
+            // (untagged when that system was Gregorian) would be parsed
+            // under the new system on save.
+            let journal_open = app.journal_editing_uid.is_some();
+            if journal_open {
+                flush_journal_save(app);
+            }
+            let had_sessions = cancel_edit_sessions_for_calendar_change(app);
+            app.calendar_system = val;
+            crate::model::calendar::set_calendar_system(val);
+            // Selecting Jalali defaults the week start to Saturday (the
+            // Jalali week start) while it is still the Monday default; a
+            // deliberate Monday choice is overridden once, visibly, and can
+            // be changed back in settings.
+            if val == crate::config::CalendarSystem::Jalali
+                && app.first_day_of_week == crate::config::FirstDayOfWeek::Monday
+            {
+                app.first_day_of_week = crate::config::FirstDayOfWeek::Saturday;
+            }
+            if journal_open {
+                reload_journal_editor(app);
+            }
+            save_config(app);
+            if had_sessions || journal_open {
+                return flash_info_message(
+                    app,
+                    rust_i18n::t!("edit_cancelled_calendar_changed").to_string(),
+                );
+            }
             Task::none()
         }
         Message::ToggleSortStandardByPriorityToggle => {

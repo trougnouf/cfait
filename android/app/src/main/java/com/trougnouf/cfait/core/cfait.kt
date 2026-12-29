@@ -5512,6 +5512,7 @@ data class MobileConfig(
     var `sortStandardByPriority`: kotlin.Boolean,
     var `sortPreset`: kotlin.String,
     var `dateFormat`: kotlin.String,
+    var `calendarSystem`: kotlin.String,
     var `pausedSortBehavior`: kotlin.String,
     var `sortTiebreakRecent`: kotlin.Boolean,
     var `urgentDays`: kotlin.UInt,
@@ -5585,6 +5586,7 @@ public object FfiConverterTypeMobileConfig : FfiConverterRustBuffer<MobileConfig
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUByte.read(buf),
@@ -5650,6 +5652,7 @@ public object FfiConverterTypeMobileConfig : FfiConverterRustBuffer<MobileConfig
                 FfiConverterBoolean.allocationSize(value.`sortStandardByPriority`) +
                 FfiConverterString.allocationSize(value.`sortPreset`) +
                 FfiConverterString.allocationSize(value.`dateFormat`) +
+                FfiConverterString.allocationSize(value.`calendarSystem`) +
                 FfiConverterString.allocationSize(value.`pausedSortBehavior`) +
                 FfiConverterBoolean.allocationSize(value.`sortTiebreakRecent`) +
                 FfiConverterUInt.allocationSize(value.`urgentDays`) +
@@ -5718,6 +5721,7 @@ public object FfiConverterTypeMobileConfig : FfiConverterRustBuffer<MobileConfig
         FfiConverterBoolean.write(value.`sortStandardByPriority`, buf)
         FfiConverterString.write(value.`sortPreset`, buf)
         FfiConverterString.write(value.`dateFormat`, buf)
+        FfiConverterString.write(value.`calendarSystem`, buf)
         FfiConverterString.write(value.`pausedSortBehavior`, buf)
         FfiConverterBoolean.write(value.`sortTiebreakRecent`, buf)
         FfiConverterUInt.write(value.`urgentDays`, buf)
@@ -6673,6 +6677,7 @@ data class MobileTask(
     var `priority`: kotlin.UByte,
     var `dueDateIso`: kotlin.String?,
     var `completedDateIso`: kotlin.String?,
+    var `completedDateDisplay`: kotlin.String,
     var `isAlldayDue`: kotlin.Boolean,
     var `startDateIso`: kotlin.String?,
     var `isAlldayStart`: kotlin.Boolean,
@@ -6715,7 +6720,9 @@ data class MobileTask(
     var `hasExtractableSubtasks`: kotlin.Boolean,
     var `isPermanent`: kotlin.Boolean,
     var `createdDateIso`: kotlin.String?,
+    var `createdDateDisplay`: kotlin.String,
     var `lastModifiedDateIso`: kotlin.String?,
+    var `lastModifiedDateDisplay`: kotlin.String,
     var `goalProgressStr`: kotlin.String?,
     var `goalTargetStr`: kotlin.String?,
     var `goalHistory`: List<kotlin.Float>,
@@ -6745,6 +6752,7 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
             FfiConverterUByte.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
@@ -6787,7 +6795,9 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceFloat.read(buf),
@@ -6811,6 +6821,7 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
                 FfiConverterUByte.allocationSize(value.`priority`) +
                 FfiConverterOptionalString.allocationSize(value.`dueDateIso`) +
                 FfiConverterOptionalString.allocationSize(value.`completedDateIso`) +
+                FfiConverterString.allocationSize(value.`completedDateDisplay`) +
                 FfiConverterBoolean.allocationSize(value.`isAlldayDue`) +
                 FfiConverterOptionalString.allocationSize(value.`startDateIso`) +
                 FfiConverterBoolean.allocationSize(value.`isAlldayStart`) +
@@ -6853,7 +6864,9 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
                 FfiConverterBoolean.allocationSize(value.`hasExtractableSubtasks`) +
                 FfiConverterBoolean.allocationSize(value.`isPermanent`) +
                 FfiConverterOptionalString.allocationSize(value.`createdDateIso`) +
+                FfiConverterString.allocationSize(value.`createdDateDisplay`) +
                 FfiConverterOptionalString.allocationSize(value.`lastModifiedDateIso`) +
+                FfiConverterString.allocationSize(value.`lastModifiedDateDisplay`) +
                 FfiConverterOptionalString.allocationSize(value.`goalProgressStr`) +
                 FfiConverterOptionalString.allocationSize(value.`goalTargetStr`) +
                 FfiConverterSequenceFloat.allocationSize(value.`goalHistory`) +
@@ -6879,6 +6892,7 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
         FfiConverterUByte.write(value.`priority`, buf)
         FfiConverterOptionalString.write(value.`dueDateIso`, buf)
         FfiConverterOptionalString.write(value.`completedDateIso`, buf)
+        FfiConverterString.write(value.`completedDateDisplay`, buf)
         FfiConverterBoolean.write(value.`isAlldayDue`, buf)
         FfiConverterOptionalString.write(value.`startDateIso`, buf)
         FfiConverterBoolean.write(value.`isAlldayStart`, buf)
@@ -6921,7 +6935,9 @@ public object FfiConverterTypeMobileTask : FfiConverterRustBuffer<MobileTask> {
         FfiConverterBoolean.write(value.`hasExtractableSubtasks`, buf)
         FfiConverterBoolean.write(value.`isPermanent`, buf)
         FfiConverterOptionalString.write(value.`createdDateIso`, buf)
+        FfiConverterString.write(value.`createdDateDisplay`, buf)
         FfiConverterOptionalString.write(value.`lastModifiedDateIso`, buf)
+        FfiConverterString.write(value.`lastModifiedDateDisplay`, buf)
         FfiConverterOptionalString.write(value.`goalProgressStr`, buf)
         FfiConverterOptionalString.write(value.`goalTargetStr`, buf)
         FfiConverterSequenceFloat.write(value.`goalHistory`, buf)
@@ -6953,6 +6969,7 @@ data class MobileTaskSummary(
     var `isAlldayDue`: kotlin.Boolean,
     var `isDueToday`: kotlin.Boolean,
     var `completedDateIso`: kotlin.String?,
+    var `completedDateDisplay`: kotlin.String,
     var `startDateIso`: kotlin.String?,
     var `isAlldayStart`: kotlin.Boolean,
     var `isFutureStart`: kotlin.Boolean,
@@ -7008,6 +7025,7 @@ public object FfiConverterTypeMobileTaskSummary : FfiConverterRustBuffer<MobileT
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -7057,6 +7075,7 @@ public object FfiConverterTypeMobileTaskSummary : FfiConverterRustBuffer<MobileT
                 FfiConverterBoolean.allocationSize(value.`isAlldayDue`) +
                 FfiConverterBoolean.allocationSize(value.`isDueToday`) +
                 FfiConverterOptionalString.allocationSize(value.`completedDateIso`) +
+                FfiConverterString.allocationSize(value.`completedDateDisplay`) +
                 FfiConverterOptionalString.allocationSize(value.`startDateIso`) +
                 FfiConverterBoolean.allocationSize(value.`isAlldayStart`) +
                 FfiConverterBoolean.allocationSize(value.`isFutureStart`) +
@@ -7108,6 +7127,7 @@ public object FfiConverterTypeMobileTaskSummary : FfiConverterRustBuffer<MobileT
         FfiConverterBoolean.write(value.`isAlldayDue`, buf)
         FfiConverterBoolean.write(value.`isDueToday`, buf)
         FfiConverterOptionalString.write(value.`completedDateIso`, buf)
+        FfiConverterString.write(value.`completedDateDisplay`, buf)
         FfiConverterOptionalString.write(value.`startDateIso`, buf)
         FfiConverterBoolean.write(value.`isAlldayStart`, buf)
         FfiConverterBoolean.write(value.`isFutureStart`, buf)
@@ -8627,6 +8647,7 @@ public object FfiConverterTypeMobileError : FfiConverterRustBuffer<MobileExcepti
 enum class MobileFirstDayOfWeek {
     MONDAY,
     SUNDAY,
+    SATURDAY,
     ;
 
     companion object

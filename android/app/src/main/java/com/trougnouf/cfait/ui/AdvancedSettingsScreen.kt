@@ -86,6 +86,7 @@ fun AdvancedSettingsScreen(
     val startGracePeriodDaysState = remember { TextFieldState("1") }
     var firstDayOfWeek by remember { mutableStateOf(MobileFirstDayOfWeek.MONDAY) }
     var dateFormat by remember { mutableStateOf("auto") }
+    var calendarSystem by remember { mutableStateOf("gregorian") }
     var showTaskGoalsInSidebar by remember { mutableStateOf(true) }
     var showCalendarsTab by remember { mutableStateOf(true) }
     var showTagsTab by remember { mutableStateOf(true) }
@@ -159,6 +160,7 @@ fun AdvancedSettingsScreen(
                 newStartGracePeriodDays = cfg.startGracePeriodDays.toString()
                 firstDayOfWeek = cfg.firstDayOfWeek
                 dateFormat = cfg.dateFormat
+                calendarSystem = cfg.calendarSystem
                 showTaskGoalsInSidebar = cfg.showTaskGoalsInSidebar
                 showCalendarsTab = cfg.showCalendarsTab
                 showTagsTab = cfg.showTagsTab
@@ -285,6 +287,7 @@ fun AdvancedSettingsScreen(
                     startGracePeriodDays = startGracePeriodDaysStr.toUIntOrNull() ?: 1u,
                     firstDayOfWeek = firstDayOfWeek,
                     dateFormat = dateFormat,
+                    calendarSystem = calendarSystem,
                     showTaskGoalsInSidebar = showTaskGoalsInSidebar,
                     showCalendarsTab = finalShowCalendarsTab,
                     showTagsTab = finalShowTagsTab,
@@ -583,7 +586,8 @@ fun AdvancedSettingsScreen(
                     selected = firstDayOfWeek,
                     options = listOf(
                         MobileFirstDayOfWeek.MONDAY to stringResource(R.string.monday),
-                        MobileFirstDayOfWeek.SUNDAY to stringResource(R.string.sunday)
+                        MobileFirstDayOfWeek.SUNDAY to stringResource(R.string.sunday),
+                        MobileFirstDayOfWeek.SATURDAY to stringResource(R.string.saturday)
                     ),
                     onSelect = {
                         firstDayOfWeek = it
@@ -615,6 +619,31 @@ fun AdvancedSettingsScreen(
             }
             Text(
                 stringResource(R.string.settings_date_format_explain),
+                fontSize = 12.sp,
+                color = Color.Gray,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text(stringResource(R.string.calendar_system_label), modifier = Modifier.weight(1f))
+                DropdownPicker(
+                    label = "",
+                    selected = calendarSystem,
+                    options = listOf(
+                        "gregorian" to stringResource(R.string.calendar_system_gregorian),
+                        "jalali" to stringResource(R.string.calendar_system_jalali),
+                        "roc" to stringResource(R.string.calendar_system_roc),
+                        "buddhist" to stringResource(R.string.calendar_system_buddhist)
+                    ),
+                    onSelect = {
+                        calendarSystem = it
+                        scope.launch { saveToDisk() }
+                    },
+                    modifier = Modifier.width(240.dp)
+                )
+            }
+            Text(
+                stringResource(R.string.settings_calendar_system_explain),
                 fontSize = 12.sp,
                 color = Color.Gray,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
