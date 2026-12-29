@@ -368,3 +368,18 @@ fn test_keyword_value_and_inch_mark_together() {
     assert_eq!(t.description, "water ferns");
     assert_eq!(t.summary, "and 5\" pots");
 }
+
+#[test]
+fn test_removing_is_blocked_unblocks_task() {
+    // Deleting the is:blocked token and saving must clear manual_block,
+    // the same way deleting is:pinned clears pinned
+    // (https://github.com/trougnouf/cfait/issues/138).
+    let aliases = HashMap::new();
+    let mut task = Task::new("Paint the fence is:blocked is:pinned", &aliases, None);
+    assert!(task.manual_block && task.pinned);
+
+    task.apply_smart_input("Paint the fence", &aliases, None);
+
+    assert!(!task.pinned);
+    assert!(!task.manual_block);
+}
