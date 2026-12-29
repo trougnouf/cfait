@@ -391,7 +391,11 @@ pub fn spawn_background_worker(
                         }
                         Err(e) => {
                             log::error!("Background sync failed: {e}");
-                            let _ = ui_tx.send(crate::gui::message::Message::BackgroundSyncFailed).await;
+                            let _ = ui_tx
+                                .send(crate::gui::message::Message::BackgroundSyncFailed(
+                                    e.to_string(),
+                                ))
+                                .await;
                             // Self-heal: if changes are still queued, retry after
                             // a pause so a transient failure (or a stale client
                             // that a Reconnect will replace) doesn't keep the

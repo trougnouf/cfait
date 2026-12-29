@@ -862,6 +862,9 @@ pub fn update_journal_state(app: &mut GuiApp) {
         }
         app.unsynced_tooltip = lines.join("\n");
     } else {
-        app.unsynced_tooltip = rust_i18n::t!("force_sync").to_string();
+        // Empty, not "force_sync": the sync button only falls back to its
+        // default tooltips when this is empty, and a red failed icon must not
+        // advertise "Force sync" — it should say the sync failed.
+        app.unsynced_tooltip = String::new();
     }
 }

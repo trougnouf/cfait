@@ -144,12 +144,23 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
 
             Task::none()
         }
-        Message::BackgroundSyncFailed => {
+        Message::BackgroundSyncFailed(e) => {
             app.last_sync_failed = true;
+            // Surface the reason next to the red sync icon: a bare failure
+            // indicator leaves the user with no way to know what went wrong.
+            app.error_msg = Some(rust_i18n::t!("sync_warning", msg = e).to_string());
             crate::gui::update::common::update_journal_state(app);
             Task::none()
         }
         Message::Loaded(Ok((client, cals, mut tasks, active, warning, store_data))) => {
+            // A connect submitted from the onboarding/settings form remembers
+            // its origin so a failure can return there (see below).
+            let form_origin = if app.state == AppState::Loading {
+                app.connect_form_origin.take()
+            } else {
+                None
+            };
+
             app.client = Some(client.clone());
 
             if let Some(tx) = &app.bg_tx {
@@ -238,7 +249,11 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             // A background sync finishing should not clobber a deliberate
             // user-facing state (Settings/Help) that the user opened while the
             // sync was in flight — only transition into Active otherwise.
-            if !matches!(app.state, AppState::Settings | AppState::Help(..)) {
+            // A form-submitted connect that failed (warning) returns to the
+            // form instead, with the error banner above the fields to fix.
+            if let Some(origin) = form_origin.filter(|_| app.error_msg.is_some()) {
+                app.state = origin;
+            } else if !matches!(app.state, AppState::Settings | AppState::Help(..)) {
                 app.state = AppState::Active;
             }
             refresh_filtered_tasks(app);
@@ -283,6 +298,16 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             }
 
             if app.state != AppState::Active && app.state != AppState::Settings {
+                // A connect submitted from the onboarding/settings form that
+                // failed returns to that form, where the error banner sits
+                // right above the fields the user needs to correct.
+                if app.state == AppState::Loading
+                    && let Some(origin) = app.connect_form_origin.take()
+                {
+                    app.state = origin;
+                    return release_loading(app);
+                }
+
                 let cfg = &app.core_config;
                 if !cfg.url.is_empty() {
                     app.state = AppState::Active;

@@ -266,6 +266,10 @@ pub struct GuiApp {
     pub error_msg: Option<String>,
     pub info_msg: Option<String>,
     pub info_msg_version: usize,
+    /// Which form (Onboarding/Settings) submitted the in-flight connect via
+    /// Save & connect, so a failure can return there with the error banner
+    /// instead of dumping the user into the empty main view.
+    pub connect_form_origin: Option<AppState>,
     /// True after the app version was copied from the About tab; the version
     /// tooltip shows "copied" until the cursor leaves the version text.
     pub version_copied: bool,
@@ -863,6 +867,7 @@ impl Default for GuiApp {
             error_msg: None,
             info_msg: None,
             info_msg_version: 0,
+            connect_form_origin: None,
             version_copied: false,
             edit_generation: 0,
             pending_refresh_generation: 0,

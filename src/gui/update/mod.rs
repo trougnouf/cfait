@@ -44,7 +44,7 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
         Message::Tick => Task::none(), // Just forces a view redraw
         Message::InitBackgroundWorker(_)
         | Message::BackgroundSyncComplete(_)
-        | Message::BackgroundSyncFailed
+        | Message::BackgroundSyncFailed(_)
         | Message::AlarmSyncFetched(_) => network::handle(app, message),
 
         Message::JournalSaved => {
@@ -597,7 +597,7 @@ mod tests {
             Message::ConfettiTick,
             Message::WindowResized(iced::Size::new(800.0, 600.0)),
             Message::WindowFocused(true),
-            Message::BackgroundSyncFailed,
+            Message::BackgroundSyncFailed("sync error".to_string()),
         ];
         for msg in background {
             let mut app = app_with_open_menu();

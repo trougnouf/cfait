@@ -407,6 +407,13 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                         .to_owned(),
                 );
                 app.config_was_corrupted = true;
+            } else {
+                // First run: the async load has finished and no real config
+                // exists on disk to protect, so saves must go through —
+                // otherwise onboarding's Save & connect would silently
+                // connect with the empty pre-load defaults and discard the
+                // typed credentials.
+                app.config_loaded = true;
             }
             Task::none()
         }
@@ -532,6 +539,13 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
 
             let config_to_save = save_config(app);
 
+            // Remember which form submitted this connect so a failure can
+            // return there (with the error banner) instead of dumping the
+            // user into the empty main view.
+            if matches!(app.state, AppState::Onboarding | AppState::Settings) {
+                app.connect_form_origin = Some(app.state);
+            }
+
             app.state = AppState::Loading;
             app.error_msg = Some(rust_i18n::t!("connecting").to_string());
 
@@ -622,6 +636,10 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             app.ob_pass.clear();
 
             let config_to_save = save_config(app);
+
+            // Going offline is deliberate: even a failure lands in the main
+            // view, not back in the form.
+            app.connect_form_origin = None;
 
             app.state = AppState::Loading;
             Task::perform(

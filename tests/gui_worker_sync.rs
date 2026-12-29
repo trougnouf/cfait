@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 async fn wait_for(
     ui_rx: &mut mpsc::Receiver<Message>,
     timeout: std::time::Duration,
-    is_done: impl Fn(&Message) -> bool,
+    mut is_done: impl FnMut(&Message) -> bool,
 ) -> bool {
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {
@@ -50,9 +50,9 @@ async fn wait_for_sync_complete(ui_rx: &mut mpsc::Receiver<Message>) -> (bool, b
                 saw_complete = true;
                 break;
             }
-            Ok(Some(Message::BackgroundSyncFailed)) => {
+            Ok(Some(Message::BackgroundSyncFailed(e))) => {
                 saw_failed = true;
-                notes.push("BackgroundSyncFailed".to_string());
+                notes.push(format!("BackgroundSyncFailed({e})"));
             }
             Ok(Some(msg)) => notes.push(format!("{msg:?}")),
             Ok(None) => break,
@@ -177,14 +177,24 @@ async fn test_worker_failed_sync_reports_failure_and_keeps_journal() {
 
     // The server rejects the update (e.g. a transient 500). The worker must
     // report the failure — previously it only eprintln'd, so the GUI kept
-    // showing a quiet, unexplained unsynced state — and keep the change
-    // queued for the retry.
+    // showing a quiet, unexplained unsynced state — with the reason attached
+    // so the GUI can show it, and keep the change queued for the retry.
+    let mut failure_reason = String::new();
     let saw_failed = wait_for(&mut ui_rx, std::time::Duration::from_secs(10), |m| {
-        matches!(m, Message::BackgroundSyncFailed)
+        if let Message::BackgroundSyncFailed(e) = m {
+            failure_reason = e.clone();
+            true
+        } else {
+            false
+        }
     })
     .await;
 
     assert!(saw_failed, "worker never reported the failed sync");
+    assert!(
+        !failure_reason.is_empty(),
+        "failed sync must carry the reason so the GUI can show it"
+    );
     let journal = Journal::load(ctx.as_ref());
     assert!(
         !journal.is_empty(),

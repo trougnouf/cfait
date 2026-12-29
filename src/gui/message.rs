@@ -321,7 +321,7 @@ pub enum Message {
     ConfettiTick,
     InitBackgroundWorker(mpsc::Sender<crate::gui::async_ops::WorkerCommand>),
     BackgroundSyncComplete(Vec<TodoTask>),
-    BackgroundSyncFailed,
+    BackgroundSyncFailed(String),
     JournalSaved,
 
     // --- Window Management ---
@@ -426,7 +426,7 @@ impl Message {
                 | Message::ConfettiTick
                 | Message::InitBackgroundWorker(_)
                 | Message::BackgroundSyncComplete(_)
-                | Message::BackgroundSyncFailed
+                | Message::BackgroundSyncFailed(_)
                 | Message::JournalSaved
                 | Message::WindowDragged
                 | Message::MinimizeWindow
