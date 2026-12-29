@@ -68,6 +68,7 @@ fs2 = "0.4"
 digest_auth = "0.4"
 base64 = "0.23"
 # OIDC / OAuth2 client support (PKCE code challenge + secure randomness)
+url = "2"
 sha2 = "0.11"
 getrandom = "0.4"
 tower-service = "0.3" # Explicitly add tower-service for the trait

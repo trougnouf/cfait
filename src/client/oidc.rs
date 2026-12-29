@@ -332,14 +332,25 @@ impl<T: OidcTransport> OidcClient<T> {
         if !(200..300).contains(&status) {
             return Err(provider_error(&value));
         }
+        let device_code = required_str(&value, "device_code")?;
+        let user_code = required_str(&value, "user_code")?;
+        let verification_uri = required_str(&value, "verification_uri")?;
+        // The verification URL is opened in the user's browser (TUI) or
+        // handed to the caller (mobile API), so validate it like any other
+        // provider-advertised URL.
+        validate_provider_url(&verification_uri)?;
+        let verification_uri_complete = value
+            .get("verification_uri_complete")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        if let Some(uri) = &verification_uri_complete {
+            validate_provider_url(uri)?;
+        }
         Ok(DeviceAuthorization {
-            device_code: required_str(&value, "device_code")?,
-            user_code: required_str(&value, "user_code")?,
-            verification_uri: required_str(&value, "verification_uri")?,
-            verification_uri_complete: value
-                .get("verification_uri_complete")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
+            device_code,
+            user_code,
+            verification_uri,
+            verification_uri_complete,
             expires_in: value
                 .get("expires_in")
                 .and_then(|v| v.as_u64())
@@ -646,6 +657,10 @@ pub async fn pkce_login(
         auth_url.push_str(&format!("&scope={}", url_encode(scope)));
     }
 
+    // A provider-advertised URL that fails validation aborts the login:
+    // waiting 5 minutes for a redirect that can never come would only
+    // confuse the user. OS-level opener failures stay best-effort.
+    validate_provider_url(&auth_url)?;
     // Best-effort: open the default browser. If that fails the user can
     // still complete the login manually (the wait runs for 5 minutes).
     let _ = open_url(&auth_url);
@@ -750,14 +765,23 @@ pub async fn pkce_login(
 }
 
 /// Best-effort open of a URL in the user's default browser.
+///
+/// The URL comes from remote OIDC discovery / device-authorization JSON, so
+/// it is validated first (see [`validate_provider_url`]). On Windows the URL
+/// is handed to `explorer` rather than `cmd /C start`: Rust's argument
+/// quoting does not escape `&` for cmd.exe, so a crafted URL (e.g.
+/// `https://idp.example/auth?a=1&calc.exe`) would otherwise execute
+/// arbitrary commands.
 pub fn open_url(url: &str) -> std::io::Result<()> {
+    validate_provider_url(url)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
     let mut command = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
         c.arg(url);
         c
     } else if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", url]);
+        let mut c = std::process::Command::new("explorer");
+        c.arg(url);
         c
     } else if cfg!(target_os = "android") {
         let mut c = std::process::Command::new("am");
@@ -769,6 +793,31 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
         c
     };
     command.spawn().map(|_| ())
+}
+
+/// Validate a URL received from the OIDC provider before it is opened in the
+/// browser or returned to a caller. Only `https` is allowed, plus plain
+/// `http` for loopback hosts (local development issuers); control characters
+/// are rejected outright. Shell metacharacters such as `&` are deliberately
+/// *not* rejected — legitimate authorization URLs are full of them — which
+/// is why [`open_url`] must never route the URL through a shell.
+fn validate_provider_url(url: &str) -> Result<(), OidcError> {
+    let invalid = || OidcError::Provider(format!("the provider advertised an unsafe URL: {url}"));
+    if url.chars().any(|c| c.is_control()) {
+        return Err(invalid());
+    }
+    let parsed = url::Url::parse(url).map_err(|_| invalid())?;
+    let allowed = match parsed.scheme() {
+        "https" => true,
+        "http" => match parsed.host() {
+            Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    };
+    if allowed { Ok(()) } else { Err(invalid()) }
 }
 
 /// The small HTML page sent to the browser on the loopback redirect.
@@ -1216,5 +1265,83 @@ mod tests {
             provider_error(&v).to_string(),
             "invalid_grant: token revoked"
         );
+    }
+
+    #[test]
+    fn validate_provider_url_accepts_https_with_query() {
+        // `&` must stay allowed: real authorization URLs are full of query
+        // separators. The cmd.exe injection is prevented by not routing the
+        // URL through a shell (see open_url), not by filtering characters.
+        assert!(
+            validate_provider_url(
+                "https://idp.example.com/authorize?response_type=code&state=abc&scope=openid"
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn validate_provider_url_accepts_loopback_http() {
+        for url in [
+            "http://localhost:8080/auth",
+            "http://127.0.0.1:8080/auth?a=1&b=2",
+            "http://[::1]:8080/auth",
+        ] {
+            assert!(validate_provider_url(url).is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn validate_provider_url_rejects_non_loopback_http() {
+        assert!(validate_provider_url("http://idp.example.com/auth").is_err());
+    }
+
+    #[test]
+    fn validate_provider_url_rejects_other_schemes_and_control_chars() {
+        for url in [
+            "ftp://idp.example.com/auth",
+            "file:///etc/passwd",
+            "calc.exe",
+            "/relative/path",
+            "https://idp.example.com/auth?a=1\n&calc.exe",
+            "https://idp.example.com/auth?a=1\t&calc.exe",
+        ] {
+            assert!(validate_provider_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn open_url_rejects_unsafe_urls_before_spawning() {
+        let err = open_url("file:///etc/passwd").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn device_authorization_rejects_unsafe_verification_uri() {
+        let transport = MockTransport {
+            post_responses: Mutex::new(vec![(
+                200,
+                serde_json::json!({
+                    "device_code": "dc-1",
+                    "user_code": "ABCD-1234",
+                    "verification_uri": "https://idp.example.com/activate?a=1\n&calc.exe",
+                    "expires_in": 900,
+                    "interval": 5,
+                }),
+            )]),
+            ..Default::default()
+        };
+        let client = OidcClient::new(transport);
+        let meta = OidcMetadata {
+            issuer: "https://idp.example.com".into(),
+            authorization_endpoint: "https://idp.example.com/authorize".into(),
+            token_endpoint: "https://idp.example.com/token".into(),
+            device_authorization_endpoint: Some("https://idp.example.com/device".into()),
+        };
+        let err = client
+            .device_authorization(&meta, "client-1", None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OidcError::Provider(_)));
     }
 }
