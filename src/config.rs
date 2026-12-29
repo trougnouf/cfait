@@ -1720,6 +1720,14 @@ impl Config {
             }
         }
 
+        // A password with this flag set came from the in-memory cache of an
+        // earlier load, which already resolved it through the keyring. It is
+        // not a plaintext line from the file, so there is nothing to migrate,
+        // and every keyring access may prompt the user.
+        if config.password_persisted_elsewhere && !config.password.is_empty() {
+            return Ok(config);
+        }
+
         let new_key = config.keyring_key();
         let legacy_key = if config.username.is_empty() {
             "default".to_string()
