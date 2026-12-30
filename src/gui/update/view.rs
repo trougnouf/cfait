@@ -379,6 +379,91 @@ fn step_task_list(app: &mut GuiApp, forward: bool) -> Task<Message> {
     Task::none()
 }
 
+/// Home/End: jumps the selection of whichever list currently owns the
+/// keyboard to its first/last row, mirroring the SelectNext/SelectPrev
+/// dispatch chain.
+fn jump_to_list_edge(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    if app.active_context_menu.is_some() {
+        return jump_context_menu(app, to_end);
+    }
+    if app.active_focus == crate::gui::state::Focus::Sidebar {
+        return jump_sidebar(app, to_end);
+    }
+    if app.moving_task_uid.is_some() {
+        return jump_move_target(app, to_end);
+    }
+    if app.ics_import_dialog_open {
+        return jump_ics_import_calendar(app, to_end);
+    }
+    jump_task_list(app, to_end)
+}
+
+/// Jumps the sidebar selection to the first/last row, snapping the list.
+fn jump_sidebar(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    let max = app.get_sidebar_len();
+    if max == 0 {
+        return Task::none();
+    }
+    app.sidebar_selection_idx = if to_end { max - 1 } else { 0 };
+    snap_sidebar_item(app, app.sidebar_selection_idx, max)
+}
+
+/// Jumps the move-target modal selection to the first/last target.
+fn jump_move_target(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    let Some(task) = app
+        .moving_task_uid
+        .as_ref()
+        .and_then(|uid| app.store.get_task_ref(uid))
+    else {
+        return Task::none();
+    };
+    let targets_len = app
+        .get_move_targets(&task.calendar_href, app.moving_task_is_tree)
+        .len();
+    if targets_len == 0 {
+        return Task::none();
+    }
+    app.move_target_idx = if to_end { targets_len - 1 } else { 0 };
+    snap_modal_item(
+        iced::widget::Id::new("move_modal_scrollable"),
+        app.move_target_idx,
+        targets_len,
+    )
+}
+
+/// Jumps the ICS import calendar selection to the first/last calendar.
+fn jump_ics_import_calendar(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    let targets: Vec<_> = app
+        .calendars
+        .iter()
+        .filter(|c| !app.disabled_calendars.contains(&c.href))
+        .collect();
+    if targets.is_empty() {
+        return Task::none();
+    }
+    let next_idx = if to_end { targets.len() - 1 } else { 0 };
+    app.ics_import_selected_calendar = Some(targets[next_idx].href.clone());
+    snap_modal_item(
+        iced::widget::Id::new("ics_import_scrollable"),
+        next_idx,
+        targets.len(),
+    )
+}
+
+/// Jumps the main-list selection to the first/last row, scrolling to it.
+/// Inactive in journal mode, where the task list is not shown.
+fn jump_task_list(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    if app.sidebar_mode == SidebarMode::Journal || app.tasks.is_empty() {
+        return Task::none();
+    }
+    let idx = if to_end { app.tasks.len() - 1 } else { 0 };
+    if let Some(task) = app.get_task_at_index(idx) {
+        app.selected_uid = Some(task.uid.clone());
+        return scroll_to_selected(app, true);
+    }
+    Task::none()
+}
+
 /// Available actions of the currently open context menu, in display order.
 fn open_context_menu_actions(app: &GuiApp) -> Option<Vec<crate::config::TaskAction>> {
     let (uid, is_full, _) = app.active_context_menu.as_ref()?;
@@ -404,8 +489,12 @@ fn step_context_menu(app: &mut GuiApp, forward: bool) -> Task<Message> {
         None => 0,
     };
     app.context_menu_cursor = Some(next);
+    snap_context_menu(app, next, count)
+}
 
-    // Snap the menu's scrollable (34px items) so the entry stays visible.
+/// Snaps the context menu's scrollable (34px items) so that entry `next` out
+/// of `count` stays visible.
+fn snap_context_menu(app: &GuiApp, next: usize, count: usize) -> Task<Message> {
     const ITEM_H: f32 = 34.0;
     let content_h = count as f32 * ITEM_H;
     let viewport_h = (app.current_window_size.height - 20.0)
@@ -423,6 +512,18 @@ fn step_context_menu(app: &mut GuiApp, forward: bool) -> Task<Message> {
         iced::widget::Id::new("context_menu_scrollable"),
         iced::widget::scrollable::RelativeOffset { x: 0.0, y },
     )
+}
+
+/// Jumps the keyboard cursor inside the open context menu to its first or
+/// last entry (Home/End).
+fn jump_context_menu(app: &mut GuiApp, to_end: bool) -> Task<Message> {
+    let count = open_context_menu_actions(app).map(|a| a.len()).unwrap_or(0);
+    if count == 0 {
+        return Task::none();
+    }
+    let next = if to_end { count - 1 } else { 0 };
+    app.context_menu_cursor = Some(next);
+    snap_context_menu(app, next, count)
 }
 
 /// Activates the keyboard-selected (or first) entry of the open context menu.
@@ -994,6 +1095,8 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             }
             step_task_list(app, false)
         }
+        Message::SelectFirst => jump_to_list_edge(app, false),
+        Message::SelectLast => jump_to_list_edge(app, true),
         Message::DeleteSelected => {
             if app.sidebar_mode == SidebarMode::Journal {
                 if let Some(uid) = app.journal_editing_uid.clone() {

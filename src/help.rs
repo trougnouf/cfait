@@ -568,6 +568,11 @@ pub fn get_shortcuts_help(is_gui: bool) -> Vec<HelpSection> {
             desc: rust_i18n::t!("help_keyboard_scroll_page").to_string(),
             example: "".to_string(),
         },
+        HelpItem {
+            keys: "Home / End".to_string(),
+            desc: rust_i18n::t!("help_keyboard_jump_list_ends").to_string(),
+            example: "".to_string(),
+        },
     ];
 
     if is_gui {

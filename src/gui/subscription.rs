@@ -63,6 +63,8 @@ fn navigation_key_message(key: &keyboard::Key, shift: bool) -> Option<Message> {
     match key.as_ref() {
         keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(Message::SelectNext),
         keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(Message::SelectPrev),
+        keyboard::Key::Named(keyboard::key::Named::Home) => Some(Message::SelectFirst),
+        keyboard::Key::Named(keyboard::key::Named::End) => Some(Message::SelectLast),
         keyboard::Key::Named(keyboard::key::Named::ArrowRight) => Some(Message::ArrowRight),
         keyboard::Key::Named(keyboard::key::Named::ArrowLeft) => Some(Message::ArrowLeft),
         keyboard::Key::Named(keyboard::key::Named::Enter) => Some(Message::EnterPressed),
@@ -610,6 +612,61 @@ mod tests {
         assert!(
             matches!(msg, Some(Message::FocusJournalEditor)),
             "Tab must still jump from the journal title to the body, got {msg:?}"
+        );
+    }
+
+    #[test]
+    fn home_end_jump_list_edges_only_off_text_inputs() {
+        let _guard = FOCUS_LOCK.lock().unwrap();
+        set_focus(Focus::MainList);
+        let home = key_press(
+            Key::Named(keyboard::key::Named::Home),
+            Key::Named(keyboard::key::Named::Home),
+            Modifiers::empty(),
+            None,
+        );
+        let msg = handle_hotkey(
+            home,
+            iced::event::Status::Ignored,
+            iced::window::Id::unique(),
+        );
+        assert!(
+            matches!(msg, Some(Message::SelectFirst)),
+            "Home on the list must jump to the first row, got {msg:?}"
+        );
+
+        let end = key_press(
+            Key::Named(keyboard::key::Named::End),
+            Key::Named(keyboard::key::Named::End),
+            Modifiers::empty(),
+            None,
+        );
+        let msg = handle_hotkey(
+            end,
+            iced::event::Status::Ignored,
+            iced::window::Id::unique(),
+        );
+        assert!(
+            matches!(msg, Some(Message::SelectLast)),
+            "End on the list must jump to the last row, got {msg:?}"
+        );
+
+        // In a text input, Home/End keep their native caret behavior.
+        set_focus(Focus::SearchInput);
+        let home = key_press(
+            Key::Named(keyboard::key::Named::Home),
+            Key::Named(keyboard::key::Named::Home),
+            Modifiers::empty(),
+            None,
+        );
+        let msg = handle_hotkey(
+            home,
+            iced::event::Status::Ignored,
+            iced::window::Id::unique(),
+        );
+        assert!(
+            msg.is_none(),
+            "Home in the search box must not jump the list, got {msg:?}"
         );
     }
 

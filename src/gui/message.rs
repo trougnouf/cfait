@@ -131,6 +131,8 @@ pub enum Message {
     SelectPrev,
     SelectNextPage,
     SelectPrevPage,
+    SelectFirst,
+    SelectLast,
     ArrowRight,
     ArrowLeft,
     SidebarInteractSpace,

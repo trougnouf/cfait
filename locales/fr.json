@@ -483,6 +483,7 @@
     "help_key_offsets": "Décalages",
     "help_key_weekdays": "Jours de la semaine",
     "help_keyboard_create_desc": "Créer une tâche avec une description",
+    "help_keyboard_jump_list_ends": "Aller au premier / dernier élément",
     "help_keyboard_move_selection": "Déplacer la sélection haut / bas",
     "help_keyboard_scroll_page": "Défiler la page haut / bas",
     "help_keyboard_switch_focus": "Changer de focus",

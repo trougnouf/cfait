@@ -2724,6 +2724,8 @@ pub async fn handle_key_event(
             KeyCode::Up => state.previous(),
             KeyCode::PageDown => state.jump_forward(10),
             KeyCode::PageUp => state.jump_backward(10),
+            KeyCode::Home => state.jump_to_start(),
+            KeyCode::End => state.jump_to_end(),
             _ => {}
         },
         InputMode::ViewingDetails => match key.code {
@@ -3715,6 +3717,8 @@ pub async fn handle_key_event(
             }
             KeyCode::PageDown => state.jump_forward(10),
             KeyCode::PageUp => state.jump_backward(10),
+            KeyCode::Home => state.jump_to_start(),
+            KeyCode::End => state.jump_to_end(),
             KeyCode::Tab => state.cycle_focus(true),
             KeyCode::Char('1') => {
                 if state.show_calendars_tab {

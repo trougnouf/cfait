@@ -505,6 +505,7 @@
     "help_editor_word_nav": "Move to previous / next word (in editors)",
     "help_example": "e.g. %{example}",
     "help_keyboard_create_desc": "Create task with description",
+    "help_keyboard_jump_list_ends": "Jump to first / last item",
     "help_keyboard_move_selection": "Move selection down / up",
     "help_keyboard_scroll_page": "Scroll page down / up",
     "help_keyboard_switch_focus": "Switch focus",

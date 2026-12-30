@@ -1293,6 +1293,64 @@ impl AppState {
             }
         }
     }
+    /// Jumps the selection to the first row of the focused list (Home).
+    pub fn jump_to_start(&mut self) {
+        self.jump_to_list_edge(false);
+    }
+
+    /// Jumps the selection to the last row of the focused list (End).
+    pub fn jump_to_end(&mut self) {
+        self.jump_to_list_edge(true);
+    }
+
+    /// Shared implementation of `jump_to_start`/`jump_to_end`, mirroring
+    /// `next`/`previous`: the main list, the sidebar list, or — in journal
+    /// mode — the scrolled panes.
+    fn jump_to_list_edge(&mut self, to_end: bool) {
+        match self.active_focus {
+            Focus::Calendar => {
+                // The calendar pane steps by weeks, not rows: no edge to jump
+                // to.
+            }
+            Focus::Main => {
+                if self.sidebar_mode == SidebarMode::Journal {
+                    // The main pane is the journal body: Home scrolls it to
+                    // the top. End has no target here because the body height
+                    // is only known at render time.
+                    if !to_end {
+                        self.details_scroll = 0;
+                    }
+                    return;
+                }
+                if self.tasks.is_empty() {
+                    return;
+                }
+                let i = if to_end { self.tasks.len() - 1 } else { 0 };
+                self.list_state.select(Some(i));
+                self.details_scroll = 0;
+            }
+            Focus::Sidebar => {
+                let len = self.get_sidebar_len();
+                if len == 0 {
+                    return;
+                }
+                let i = if to_end { len - 1 } else { 0 };
+                self.cal_state.select(Some(i));
+
+                if self.sidebar_mode == SidebarMode::Journal
+                    && let Some(page) = self.cached_journal_pages.get(i)
+                    && page.is_task
+                {
+                    let uid = page.key.clone();
+                    self.journal_editing_uid = Some(uid.clone());
+                    if let Some(task) = self.store.get_task_ref(&uid) {
+                        self.active_cal_href = Some(task.calendar_href.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Cycles focus between panes. In journal mode the sidebar column is split
     /// into two panes (calendar and page list), so Tab walks
     /// Calendar -> Sidebar -> Main -> Calendar (or the reverse). In the other
@@ -1633,6 +1691,32 @@ mod tests {
 
         state.previous(); // 1
         assert_eq!(state.list_state.selected(), Some(1));
+    }
+
+    #[test]
+    fn test_jump_to_list_edges() {
+        let mut state = AppState::new();
+        state.tasks = vec![
+            TaskListItem::Task(Box::new(dummy_task())),
+            TaskListItem::Task(Box::new(dummy_task())),
+            TaskListItem::Task(Box::new(dummy_task())),
+        ];
+
+        state.list_state.select(Some(1));
+        state.details_scroll = 5;
+
+        state.jump_to_end();
+        assert_eq!(state.list_state.selected(), Some(2));
+        assert_eq!(state.details_scroll, 0);
+
+        state.jump_to_start();
+        assert_eq!(state.list_state.selected(), Some(0));
+
+        // Empty list: no panic, selection untouched.
+        state.tasks = vec![];
+        state.jump_to_end();
+        state.jump_to_start();
+        assert_eq!(state.list_state.selected(), Some(0));
     }
 
     #[test]

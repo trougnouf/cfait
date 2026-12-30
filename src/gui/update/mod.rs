@@ -24,6 +24,8 @@ fn closes_context_menu(message: &Message) -> bool {
                 // Keyboard navigation of the open menu itself
                 | Message::SelectNext
                 | Message::SelectPrev
+                | Message::SelectFirst
+                | Message::SelectLast
                 | Message::EnterPressed
         )
 }
@@ -265,6 +267,8 @@ pub fn update(app: &mut GuiApp, message: Message) -> Task<Message> {
         | Message::SelectPrev
         | Message::SelectNextPage
         | Message::SelectPrevPage
+        | Message::SelectFirst
+        | Message::SelectLast
         | Message::EnterPressed
         | Message::DeleteSelected
         | Message::ToggleSelected
@@ -621,7 +625,12 @@ mod tests {
 
     #[test]
     fn context_menu_keyboard_navigation_keeps_it_open() {
-        for msg in [Message::SelectNext, Message::SelectPrev] {
+        for msg in [
+            Message::SelectNext,
+            Message::SelectPrev,
+            Message::SelectFirst,
+            Message::SelectLast,
+        ] {
             let mut app = app_with_open_menu();
             let _ = update(&mut app, msg.clone());
             assert!(
