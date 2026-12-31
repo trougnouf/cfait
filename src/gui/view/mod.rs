@@ -3360,8 +3360,12 @@ fn view_journal_main_pane<'a>(app: &'a GuiApp) -> Element<'a, Message> {
             counts
         };
 
-        let muted = |theme: &Theme| text::Style {
-            color: Some(theme.extended_palette().background.weak.text),
+        // Faded further than the usual muted text so the line stays
+        // unobtrusive against the panel background.
+        let muted = |theme: &Theme| {
+            let mut color = theme.extended_palette().background.weak.text;
+            color.a *= 0.65;
+            text::Style { color: Some(color) }
         };
         column![
             Space::new().height(2),
