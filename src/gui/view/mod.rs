@@ -3319,30 +3319,61 @@ fn view_journal_main_pane<'a>(app: &'a GuiApp) -> Element<'a, Message> {
         .id(focusable::JOURNAL_EDITOR_VIEWPORT_ID)
         .into();
 
-    // Word/character count, cached in the app state and refreshed on editor
-    // actions rather than computed per frame. Counts the selection when one
-    // is active, the whole document otherwise. Small, muted and right-aligned
-    // to take as little visual space as possible; hidden when empty.
+    // Status line at the bottom of the editor: caret position on the left,
+    // word/character count on the right. The counts are cached in the app
+    // state and refreshed on editor actions rather than computed per frame;
+    // the caret position is read straight from the editor (cheap accessors,
+    // no document clone). Counts switch to the selection while one is active.
+    // Small and muted to take as little visual space as possible; hidden when
+    // the document is empty.
     let count_element = if app.journal_count_chars == 0 {
         column![]
     } else {
+        // iced exposes a 0-based line and a byte-offset column; display both
+        // 1-based, with the column counted in characters.
+        let cursor = app.journal_editor_content.cursor();
+        let char_column = app
+            .journal_editor_content
+            .line(cursor.position.line)
+            .map(|line| {
+                line.text
+                    .get(..cursor.position.column)
+                    .map(|prefix| prefix.chars().count())
+                    .unwrap_or(cursor.position.column)
+            })
+            .unwrap_or(cursor.position.column);
+        let position_label = rust_i18n::t!(
+            "journal_cursor_position",
+            line = cursor.position.line + 1,
+            column = char_column + 1
+        )
+        .to_string();
+
         let counts = format!(
             "{} · {}",
             crate::i18n::t_plural("journal_count_words", app.journal_count_words),
             crate::i18n::t_plural("journal_count_chars", app.journal_count_chars)
         );
-        let label = if app.journal_count_is_selection {
+        let count_label = if app.journal_count_is_selection {
             rust_i18n::t!("journal_count_selection", counts = counts).to_string()
         } else {
             counts
         };
+
+        let muted = |theme: &Theme| text::Style {
+            color: Some(theme.extended_palette().background.weak.text),
+        };
         column![
             Space::new().height(2),
-            container(text(label).size(11).style(|theme: &Theme| text::Style {
-                color: Some(theme.extended_palette().background.weak.text),
-            }))
+            container(
+                row![
+                    text(position_label).size(11).style(muted),
+                    Space::new().width(Length::Fill),
+                    text(count_label).size(11).style(muted),
+                ]
+                .align_y(iced::Alignment::Center)
+            )
             .width(Length::Fill)
-            .align_x(Horizontal::Right)
             .padding(iced::Padding {
                 left: 12.0,
                 right: 12.0,

@@ -665,6 +665,7 @@
         "one": "1 mot",
         "other": "%{count} mots"
     },
+    "journal_cursor_position": "Ligne %{line}, Col %{column}",
     "journal_date_full": "%{weekday} %{day} %{month} %{year}",
     "journal_date_placeholder": "YYYY-MM-DD",
     "journal_due_today": "Échéance ce jour",

@@ -427,6 +427,7 @@
         "other": "%{count} characters"
     },
     "journal_count_selection": "Selection: %{counts}",
+    "journal_cursor_position": "Ln %{line}, Col %{column}",
     "first_day_of_week": "First day of the week",
     "monday": "Monday",
     "sunday": "Sunday",
