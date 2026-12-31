@@ -1447,6 +1447,9 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             // are left alone so the user can scroll away to re-read.
             if !is_scroll {
                 ensure_journal_editor_caret_visible(app);
+                // Scrolls change neither the text nor the selection, so the
+                // cached counts stay valid for them.
+                app.refresh_journal_counts();
             }
             if old_text != app.journal_editor_content.text() {
                 app.journal_history.push(old_text);
@@ -1464,6 +1467,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
             }
             if old_text != app.journal_editor_content.text() {
                 app.journal_history.push(old_text);
+                app.refresh_journal_counts();
                 return tasks::schedule_journal_save(app);
             }
             Task::none()

@@ -562,6 +562,7 @@ pub fn handle(app: &mut GuiApp, message: Message) -> Task<Message> {
                 let current = app.journal_editor_content.text();
                 app.journal_history.push(current.clone());
                 apply_suggestion_to_content(&mut app.journal_editor_content, range, &text);
+                app.refresh_journal_counts();
 
                 common::set_active_focus(app, Focus::Journal);
                 return Task::batch(vec![

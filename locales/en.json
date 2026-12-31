@@ -418,6 +418,15 @@
     "journal_no_notes": "No journal entry for this date in %{name}. Type to create one.",
     "journal_no_notes_tui": "No journal entry for this date in %{name}. Press Enter to create one.",
     "journal_no_remote_vjournal": "No remote VJOURNAL collection — create one from cfait to sync your journal.",
+    "journal_count_words": {
+        "one": "1 word",
+        "other": "%{count} words"
+    },
+    "journal_count_chars": {
+        "one": "1 character",
+        "other": "%{count} characters"
+    },
+    "journal_count_selection": "Selection: %{counts}",
     "first_day_of_week": "First day of the week",
     "monday": "Monday",
     "sunday": "Sunday",

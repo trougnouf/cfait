@@ -145,6 +145,12 @@ pub struct GuiApp {
     pub sidebar_selection_idx: usize,
     pub journal_date: chrono::NaiveDate,
     pub journal_editor_content: text_editor::Content,
+    /// Word/character counts for the journal editor's status line. Counts the
+    /// selection when one is active, the whole document otherwise. Cached and
+    /// refreshed on editor actions rather than computed per frame.
+    pub journal_count_words: usize,
+    pub journal_count_chars: usize,
+    pub journal_count_is_selection: bool,
     /// Approximate scroll offset (in lines) of the journal editor. iced's
     /// `text_editor::Content` does not expose its scroll position, so the app
     /// tracks it here to keep the caret visible while typing.
@@ -431,6 +437,19 @@ impl GuiApp {
     pub fn set_journal_editor_content(&mut self, content: text_editor::Content) {
         self.journal_editor_content = content;
         self.journal_editor_scroll = 0;
+        self.refresh_journal_counts();
+    }
+
+    /// Recompute the journal editor's word/character counts from the current
+    /// selection (when non-empty) or the whole document.
+    pub fn refresh_journal_counts(&mut self) {
+        let (text, is_selection) = match self.journal_editor_content.selection() {
+            Some(sel) if !sel.is_empty() => (sel, true),
+            _ => (self.journal_editor_content.text(), false),
+        };
+        self.journal_count_words = text.split_whitespace().count();
+        self.journal_count_chars = text.chars().count();
+        self.journal_count_is_selection = is_selection;
     }
 
     /// Start a confetti burst if celebrations are enabled and the task is not
@@ -767,6 +786,9 @@ impl Default for GuiApp {
             sidebar_selection_idx: 0,
             journal_date: chrono::Local::now().date_naive(),
             journal_editor_content: text_editor::Content::new(),
+            journal_count_words: 0,
+            journal_count_chars: 0,
+            journal_count_is_selection: false,
             journal_editor_scroll: 0,
             journal_editing_href: None,
             journal_editing_uid: None,

@@ -3318,7 +3318,41 @@ fn view_journal_main_pane<'a>(app: &'a GuiApp) -> Element<'a, Message> {
     let editor_viewport: Element<'_, Message> = focusable::focusable(editor)
         .id(focusable::JOURNAL_EDITOR_VIEWPORT_ID)
         .into();
-    let editor_col = column![editor_viewport, banner_element];
+
+    // Word/character count, cached in the app state and refreshed on editor
+    // actions rather than computed per frame. Counts the selection when one
+    // is active, the whole document otherwise. Small, muted and right-aligned
+    // to take as little visual space as possible; hidden when empty.
+    let count_element = if app.journal_count_chars == 0 {
+        column![]
+    } else {
+        let counts = format!(
+            "{} · {}",
+            crate::i18n::t_plural("journal_count_words", app.journal_count_words),
+            crate::i18n::t_plural("journal_count_chars", app.journal_count_chars)
+        );
+        let label = if app.journal_count_is_selection {
+            rust_i18n::t!("journal_count_selection", counts = counts).to_string()
+        } else {
+            counts
+        };
+        column![
+            Space::new().height(2),
+            container(text(label).size(11).style(|theme: &Theme| text::Style {
+                color: Some(theme.extended_palette().background.weak.text),
+            }))
+            .width(Length::Fill)
+            .align_x(Horizontal::Right)
+            .padding(iced::Padding {
+                left: 12.0,
+                right: 12.0,
+                top: 0.0,
+                bottom: 4.0,
+            })
+        ]
+    };
+
+    let editor_col = column![editor_viewport, banner_element, count_element];
 
     let editor_container = container(editor_col)
         .width(Length::Fill)
