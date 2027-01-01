@@ -127,7 +127,7 @@ jobs:
             -t x86_64-linux-android \
             -o ./android/app/src/main/jniLibs \
             --platform 28 \
-            build --release --lib --features mobile --locked
+            build --release --lib --no-default-features --features mobile --locked
 
       - name: Build Signed Android APK
         env:

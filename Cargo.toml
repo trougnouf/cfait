@@ -74,6 +74,8 @@ getrandom = "0.4"
 tower-service = "0.3" # Explicitly add tower-service for the trait
 tower-layer = "0.3"   # And tower-layer for the Layer trait
 strum = { version = "0.28", features = ["derive"] }
+# Search-term matching in the core model (accent-insensitive highlighting)
+regex = "1"
 # Filesystem watching for cross-instance sync (enabled by the tui and gui features)
 notify = { version = "9.0.1", optional = true }
 
@@ -109,7 +111,6 @@ iced = { version = "0.14", features = ["tokio", "svg", "advanced", "image", "can
 iced_aw = { version = "0.14", features = ["color_picker"], optional = true }
 rfd = { version = "0.18", optional = true, default-features = false, features = ["xdg-portal"] }
 fastrand = "2.5"
-regex = { version = "1", optional = true }
 unicode-normalization = "0.1.26"
 
 
@@ -149,8 +150,8 @@ harness = false
 
 [features]
 default = ["tui"]
-tui = ["dep:ratatui", "dep:crossterm", "dep:rpassword", "dep:tui-markdown", "dep:unicode-width", "dep:unicode-segmentation", "dep:regex", "dep:ratatui-image", "dep:image", "notify"]
-gui = ["dep:iced", "dep:iced_aw", "dep:rfd", "dep:regex", "dep:isolang", "notify"]
+tui = ["dep:ratatui", "dep:crossterm", "dep:rpassword", "dep:tui-markdown", "dep:unicode-width", "dep:unicode-segmentation", "dep:ratatui-image", "dep:image", "notify"]
+gui = ["dep:iced", "dep:iced_aw", "dep:rfd", "dep:isolang", "notify"]
 mobile = ["dep:uniffi", "dep:uniffi_bindgen", "dep:uniffi_meta", "dep:camino"]
 test_hooks = []
 notify = ["dep:notify"]

@@ -32,10 +32,10 @@ Use this when you only need to update the Kotlin interface (`cfait.kt`) before c
 ```bash
 #!/bin/bash
 # 1. Build only the host-native library (Incremental & Debug = Fast)
-cargo build --lib --features mobile
+cargo build --lib --no-default-features --features mobile
 
 # 2. Generate Kotlin bindings immediately
-cargo run --features mobile --bin uniffi-bindgen generate \
+cargo run --no-default-features --features mobile --bin uniffi-bindgen generate \
   --library target/debug/libcfait.so \
   --language kotlin \
   --out-dir ./android/app/src/main/java \
@@ -50,13 +50,13 @@ export ANDROID_NDK_HOME=/opt/android-ndk
 export ANDROID_NDK_ROOT=/opt/android-ndk
 
 # 1. Build the Android binaries (for the APK) — keep these release builds for performance
-cargo ndk -t x86_64-linux-android -t aarch64-linux-android -o ./android/app/src/main/jniLibs build --release --features mobile --platform 28
+cargo ndk -t x86_64-linux-android -t aarch64-linux-android -o ./android/app/src/main/jniLibs build --release --lib --no-default-features --features mobile --platform 28
 
 # 2. Build the local host-native library (debug) so metadata extraction works
-cargo build --lib --features mobile
+cargo build --lib --no-default-features --features mobile
 
 # 3. Generate Kotlin bindings
-cargo run --features mobile --bin uniffi-bindgen generate \
+cargo run --no-default-features --features mobile --bin uniffi-bindgen generate \
   --library target/debug/libcfait.so \
   --language kotlin --out-dir ./android/app/src/main/java --config uniffi.toml
 ```
