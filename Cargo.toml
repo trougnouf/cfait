@@ -40,7 +40,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 icu_calendar = "2.4"
 icalendar = "0.17"
-uuid = { version = "1.29", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
 camino = { version = "1.2", optional = true }
 libdav = "0.12"
@@ -75,7 +75,7 @@ tower-service = "0.3" # Explicitly add tower-service for the trait
 tower-layer = "0.3"   # And tower-layer for the Layer trait
 strum = { version = "0.28", features = ["derive"] }
 # Filesystem watching for cross-instance sync (enabled by the tui and gui features)
-notify = { version = "9.0.0", optional = true }
+notify = { version = "9.0.1", optional = true }
 
 # --- ANDROID / INTEROP ---
 uniffi = { version = "0.33", features = ["tokio", "build", "cli"], optional = true }
@@ -95,10 +95,10 @@ percent-encoding = "2.3"
 # revisiting.
 ratatui = { version = "0.30", optional = true, features = ["unstable-rendered-line-info"] }
 crossterm = { version = "0.29", optional = true }
-rpassword = { version = "7.5", optional = true }
+rpassword = { version = "8.0", optional = true }
 tui-markdown = { version = "0.3", optional = true }
 # Inline images in the journal body: graphics protocol backend + decoding.
-ratatui-image = { version = "11", optional = true, default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12", optional = true, default-features = false, features = ["crossterm"] }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 unicode-width = { version = "0.2", optional = true }
 unicode-segmentation = { version = "1", optional = true }
@@ -130,7 +130,7 @@ notify-rust = "4"
 webpki-roots = "1.0"
 android_logger = "0.15"
 log = "0.4"
-zip = "9.9"
+zip = "9.10"
 android-native-keyring-store = "2.0"
 jni = "0.22"
 ndk-context = "0.1"
@@ -138,7 +138,7 @@ ndk-context = "0.1"
 [dev-dependencies]
 mockito = "1.7" # For mocking the HTTP server
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
-uuid = { version = "1.29", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 serial_test = "4.0"
 # Required to run the bindgen binary
 criterion = "0.8" # For the `benches/` benchmarks (`cargo bench`)
